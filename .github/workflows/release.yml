@@ -1,6 +1,11 @@
 name: Release APK
 
 on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       bump:
@@ -26,6 +31,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-apk
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Build & Publish Android APK
@@ -42,6 +51,9 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_BUMP: ${{ inputs.bump }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           if [ -n "${INPUT_VERSION}" ]; then
@@ -50,29 +62,44 @@ jobs:
               echo "Formato de versión inválido: ${tag} (usa vX.Y.Z)" >&2
               exit 1
             fi
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+            if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "Formato de tag inválido: ${tag} (usa vX.Y.Z)" >&2
+              exit 1
+            fi
           else
-            latest="$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)"
-            if [ -z "${latest}" ]; then
-              tag="v0.1.0"
+            existing_on_head=""
+            if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+              existing_on_head="$(git tag --points-at HEAD --list 'v*' --sort=-v:refname | head -n 1 || true)"
+            fi
+            if [ -n "${existing_on_head}" ]; then
+              tag="${existing_on_head}"
             else
-              base="${latest#v}"
-              base="${base%%-*}"
-              IFS='.' read -r major minor patch <<< "${base}"
-              case "${INPUT_BUMP}" in
-                major)
-                  major=$((major + 1))
-                  minor=0
-                  patch=0
-                  ;;
-                minor)
-                  minor=$((minor + 1))
-                  patch=0
-                  ;;
-                patch|*)
-                  patch=$((patch + 1))
-                  ;;
-              esac
-              tag="v${major}.${minor}.${patch}"
+              latest="$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)"
+              if [ -z "${latest}" ]; then
+                tag="v0.1.0"
+              else
+                base="${latest#v}"
+                base="${base%%-*}"
+                IFS='.' read -r major minor patch <<< "${base}"
+                bump="${INPUT_BUMP:-patch}"
+                case "${bump}" in
+                  major)
+                    major=$((major + 1))
+                    minor=0
+                    patch=0
+                    ;;
+                  minor)
+                    minor=$((minor + 1))
+                    patch=0
+                    ;;
+                  patch|*)
+                    patch=$((patch + 1))
+                    ;;
+                esac
+                tag="v${major}.${minor}.${patch}"
+              fi
             fi
           fi
           version_name="${tag#v}"

@@ -99,8 +99,14 @@ interface CatalogGateway {
     suspend fun loadNextPlaylistPage(detail: PlaylistDetail): PlaylistDetail = detail
 
     fun toggleFavorite(trackId: String): Boolean
-    fun createPlaylist(title: String, description: String): PlaylistUi
-    fun appendToPlaylist(playlistId: String, track: TrackUi): Boolean = false
+    /** Returns the persisted playlist, including its final ID, before tracks are added. */
+    suspend fun createPlaylist(title: String, description: String, localOnly: Boolean = false): PlaylistUi
+    /** True when the catalog mixes saved third-party playlists with user-owned playlists. */
+    val filtersRemoteOwnedPlaylists: Boolean get() = false
+    /** Returns normalized IDs (without `VL` prefix) of remote playlists the user can edit, or `null` on error. */
+    suspend fun editablePlaylistIds(trackId: String): Set<String>? = null
+    fun canAppendToPlaylist(playlist: PlaylistUi, track: TrackUi): Boolean = true
+    suspend fun appendToPlaylist(playlistId: String, track: TrackUi): Boolean = false
 }
 
 data class AlbumDetail(val album: AlbumUi, val tracks: List<TrackUi>)
@@ -200,6 +206,11 @@ interface AppSettingsController {
     fun removeUserSource(id: String) = Unit
     fun clearUserSourceError() = Unit
     fun setSponsorBlockEnabled(enabled: Boolean) = Unit
+    fun checkForUpdates(manual: Boolean = true) = Unit
+    fun downloadAndInstallUpdate() = Unit
+    fun openUpdateReleasePage() = Unit
+    fun openInstallPermissionSettings() = Unit
+    fun dismissUpdateBanner() = Unit
 }
 
 class InMemoryAppSettingsController(

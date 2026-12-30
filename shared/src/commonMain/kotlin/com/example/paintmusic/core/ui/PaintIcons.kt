@@ -551,4 +551,61 @@ object PaintIcons {
         }
     }
 
+    val Check: ImageVector by lazy {
+        strokeIcon("Check") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 2.1f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(5f, 12.5f)
+                lineTo(10f, 17.5f)
+                lineTo(19.5f, 7f)
+            }
+        }
+    }
+
+    val Refresh: ImageVector by lazy {
+        strokeIcon("Refresh") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(19.5f, 12f)
+                arcTo(7.5f, 7.5f, 0f, true, true, 17.3f, 6.7f)
+                moveTo(19.5f, 4.5f)
+                verticalLineTo(8.5f)
+                horizontalLineTo(15.5f)
+            }
+        }
+    }
+
+    val ExternalLink: ImageVector by lazy {
+        strokeIcon("ExternalLink") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(14f, 4.5f)
+                horizontalLineTo(19.5f)
+                verticalLineTo(10f)
+                moveTo(19.5f, 4.5f)
+                lineTo(11f, 13f)
+                moveTo(18f, 14f)
+                verticalLineTo(18f)
+                arcTo(1.5f, 1.5f, 0f, false, true, 16.5f, 19.5f)
+                horizontalLineTo(6f)
+                arcTo(1.5f, 1.5f, 0f, false, true, 4.5f, 18f)
+                verticalLineTo(7.5f)
+                arcTo(1.5f, 1.5f, 0f, false, true, 6f, 6f)
+                horizontalLineTo(10f)
+            }
+        }
+    }
+
 }

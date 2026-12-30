@@ -21,19 +21,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -41,7 +38,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +73,8 @@ import com.example.paintmusic.core.bridge.AuthController
 import com.example.paintmusic.core.bridge.CatalogGateway
 import com.example.paintmusic.core.bridge.InMemoryAppSettingsController
 import com.example.paintmusic.core.bridge.PlaybackController
+import com.example.paintmusic.core.model.AppUpdateStatusUi
+import com.example.paintmusic.core.model.AuthStatusUi
 import com.example.paintmusic.core.model.AuthUiState
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.ui.LocalTrackMenuActions
@@ -88,6 +86,8 @@ import com.example.paintmusic.feature.detail.PlaylistDetailScreen
 import com.example.paintmusic.feature.home.HomeScreen
 import com.example.paintmusic.feature.home.rememberHomeState
 import com.example.paintmusic.feature.library.LibraryScreen
+import com.example.paintmusic.feature.playlist.PlaylistSaveState
+import com.example.paintmusic.feature.playlist.SavePlaylistSheet
 import com.example.paintmusic.feature.player.AudioSettingsSheet
 import com.example.paintmusic.feature.player.FullPlayerScreen
 import com.example.paintmusic.feature.player.LyricsContent
@@ -100,7 +100,9 @@ import com.example.paintmusic.feature.player.expandPlayerOnSwipe
 import com.example.paintmusic.feature.player.rememberLyricsContent
 import com.example.paintmusic.feature.queue.QueueSheet
 import com.example.paintmusic.feature.search.PaintMusicSearchBar
+import com.example.paintmusic.feature.settings.AppUpdateDialog
 import com.example.paintmusic.feature.settings.SettingsScreen
+import com.example.paintmusic.feature.settings.UpdateAvailableBanner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -146,8 +148,8 @@ fun PaintMusicShell(
         if (missingLyrics) isLyricsOpen = false
     }
     var audioPanel by rememberSaveable { mutableStateOf<PlayerAudioPanel?>(null) }
-    var trackForPlaylist by remember { mutableStateOf<TrackUi?>(null) }
-    var showSaveQueueDialog by remember { mutableStateOf(false) }
+    var playlistSave by remember { mutableStateOf<PlaylistSaveState?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -200,7 +202,7 @@ fun PaintMusicShell(
                 showToast(if (added) "Añadida a favoritos" else "Quitada de favoritos")
             },
             onAddToPlaylist = if (catalog.supportsLocalPlaylistEdits) {
-                { track -> trackForPlaylist = track }
+                { track -> playlistSave = PlaylistSaveState(listOf(track)) }
             } else {
                 null
             },
@@ -257,6 +259,20 @@ fun PaintMusicShell(
             bottomBar = {
                 // La columna permanece fija aunque el minirreproductor suba con el dedo.
                 Column(Modifier.onGloballyPositioned { expansion.travelPx = it.positionInRoot().y }) {
+                    AnimatedVisibility(
+                        visible = detailStack.isEmpty() &&
+                            !isSearchOpen &&
+                            activeTab == MainTab.HOME &&
+                            appSettingsState.appUpdate.showBanner,
+                        enter = fadeIn(tween(220)) + slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 2 },
+                        exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 },
+                    ) {
+                        UpdateAvailableBanner(
+                            state = appSettingsState.appUpdate,
+                            onOpenDetails = { showUpdateDialog = true },
+                            onDismiss = appSettingsController::dismissUpdateBanner,
+                        )
+                    }
                     if (playbackState.current != null) {
                         MiniPlayerBar(
                             playbackState = playbackState,
@@ -276,6 +292,7 @@ fun PaintMusicShell(
                     CompactBottomBar(
                         activeTab = activeTab,
                         showSelected = detailStack.isEmpty() && !isSearchOpen,
+                        hasUpdateBadge = appSettingsState.appUpdate.hasUpdate,
                         onSelectTab = { tab ->
                             if (tab == MainTab.HOME && activeTab != MainTab.HOME) {
                                 scope.launch { homeState.rotateRecommendations(catalog) }
@@ -392,7 +409,6 @@ fun PaintMusicShell(
                             onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
                             onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
                             onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
-                            onPlaylistCreated = { name -> showToast("Playlist \"$name\" creada") },
                             authState = authState,
                             offlineState = appSettingsState.offline,
                             onSignIn = { authController?.requestSignIn() },
@@ -437,6 +453,10 @@ fun PaintMusicShell(
                             onRemoveUserSource = appSettingsController::removeUserSource,
                             onClearUserSourceError = appSettingsController::clearUserSourceError,
                             onToggleSponsorBlock = appSettingsController::setSponsorBlockEnabled,
+                            onCheckForUpdates = { appSettingsController.checkForUpdates(manual = true) },
+                            onDownloadOrInstallUpdate = appSettingsController::downloadAndInstallUpdate,
+                            onOpenInstallPermissionSettings = appSettingsController::openInstallPermissionSettings,
+                            onOpenUpdateReleasePage = appSettingsController::openUpdateReleasePage,
                             onOpenSearch = ::openSearch,
                         )
                     }
@@ -497,7 +517,7 @@ fun PaintMusicShell(
                 onShowVolume = playback::showVolumePanel,
                 onOpenAudioPanel = { audioPanel = it },
                 onAddToPlaylist = if (catalog.supportsLocalPlaylistEdits && currentTrack != null) {
-                    { trackForPlaylist = currentTrack }
+                    { playlistSave = PlaylistSaveState(listOf(currentTrack)) }
                 } else {
                     null
                 },
@@ -528,7 +548,13 @@ fun PaintMusicShell(
                     if (entries.isNotEmpty()) showToast("Cola limpiada")
                 },
                 onSaveQueueAsPlaylist = if (catalog.supportsLocalPlaylistEdits) {
-                    { showSaveQueueDialog = true }
+                    {
+                        val tracks = listOfNotNull(playbackState.current?.track) + playbackState.upNext.map { it.track }
+                        if (tracks.isNotEmpty()) {
+                            isQueueOpen = false
+                            playlistSave = PlaylistSaveState(tracks, fromQueue = true)
+                        }
+                    }
                 } else {
                     null
                 },
@@ -561,70 +587,33 @@ fun PaintMusicShell(
             null -> Unit
         }
 
-        trackForPlaylist?.let { track ->
-            val playlists by catalog.savedPlaylists.collectAsState()
-            AlertDialog(
-                onDismissRequest = { trackForPlaylist = null },
-                title = { Text("Guardar en playlist") },
-                text = {
-                    if (playlists.isEmpty()) {
-                        Text("Crea una playlist en la biblioteca para guardar esta pista.")
+        playlistSave?.let { save ->
+            SavePlaylistSheet(
+                state = save,
+                catalog = catalog,
+                connected = authState.status == AuthStatusUi.AUTHENTICATED,
+                onDismiss = { playlistSave = null },
+                onSaved = { playlist ->
+                    playlistSave = null
+                    val message = if (save.fromQueue) {
+                        "Cola guardada en «${playlist.title}»"
                     } else {
-                        LazyColumn {
-                            items(playlists, key = { it.id }) { playlist ->
-                                val alreadySaved = track.id in playlist.trackIds
-                                TextButton(
-                                    enabled = !alreadySaved,
-                                    onClick = {
-                                        if (catalog.appendToPlaylist(playlist.id, track)) {
-                                            showToast("Pista guardada en \"${playlist.title}\"")
-                                        }
-                                        trackForPlaylist = null
-                                    },
-                                ) { Text(playlist.title) }
-                            }
-                        }
+                        "Canción guardada en «${playlist.title}»"
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { trackForPlaylist = null }) { Text("Cerrar") }
+                    showToast(message)
                 },
             )
         }
 
-        if (showSaveQueueDialog) {
-            var playlistName by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { showSaveQueueDialog = false },
-                title = { Text("Guardar cola como playlist") },
-                text = {
-                    OutlinedTextField(
-                        value = playlistName,
-                        onValueChange = { playlistName = it },
-                        label = { Text("Nombre de la playlist") },
-                        placeholder = { Text("Cola guardada") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            val title = playlistName.trim().ifBlank { "Cola guardada" }
-                            val tracks = (listOfNotNull(playbackState.current?.track) +
-                                playbackState.upNext.map { it.track }).distinctBy { it.id }
-                            if (tracks.isNotEmpty()) {
-                                val created = catalog.createPlaylist(title, "Guardada desde la cola")
-                                tracks.forEach { catalog.appendToPlaylist(created.id, it) }
-                                showToast("Playlist \"$title\" creada (${tracks.size} canciones)")
-                            }
-                            showSaveQueueDialog = false
-                        },
-                    ) { Text("Guardar") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showSaveQueueDialog = false }) { Text("Cancelar") }
-                },
+        if (showUpdateDialog && appSettingsState.appUpdate.latestVersion != null &&
+            (appSettingsState.appUpdate.hasUpdate || appSettingsState.appUpdate.status == AppUpdateStatusUi.ERROR)
+        ) {
+            AppUpdateDialog(
+                state = appSettingsState.appUpdate,
+                onDismiss = { showUpdateDialog = false },
+                onDownloadOrInstall = appSettingsController::downloadAndInstallUpdate,
+                onOpenPermissionSettings = appSettingsController::openInstallPermissionSettings,
+                onOpenReleasePage = appSettingsController::openUpdateReleasePage,
             )
         }
 
@@ -651,6 +640,7 @@ fun PaintMusicShell(
 private fun CompactBottomBar(
     activeTab: MainTab,
     showSelected: Boolean,
+    hasUpdateBadge: Boolean,
     onSelectTab: (MainTab) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -705,6 +695,16 @@ private fun CompactBottomBar(
                             tint = tint,
                             modifier = Modifier.size(20.dp),
                         )
+                        if (tab == MainTab.SETTINGS && hasUpdateBadge) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-10).dp, y = 3.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primary),
+                            )
+                        }
                     }
                     Text(
                         text = tab.label,

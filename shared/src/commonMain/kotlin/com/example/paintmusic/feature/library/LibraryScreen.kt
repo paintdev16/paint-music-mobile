@@ -1,6 +1,5 @@
 package com.example.paintmusic.feature.library
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,21 +22,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -67,6 +61,7 @@ import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.model.formatByteSize
 import com.example.paintmusic.core.ui.ArtworkCover
 import com.example.paintmusic.core.ui.PaintIcons
+import com.example.paintmusic.core.ui.TrackArtwork
 import com.example.paintmusic.core.ui.TrackRowItem
 
 private enum class LibraryFilter(val label: String) {
@@ -97,7 +92,6 @@ fun LibraryScreen(
     onOpenAlbum: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
-    onPlaylistCreated: (String) -> Unit,
     modifier: Modifier = Modifier,
     authState: AuthUiState = AuthUiState(),
     offlineState: OfflineStorageUiState = OfflineStorageUiState(),
@@ -107,9 +101,6 @@ fun LibraryScreen(
 ) {
     var selectedFilter by rememberSaveable { mutableStateOf(LibraryFilter.PLAYLISTS) }
     var selectedSort by rememberSaveable { mutableStateOf(LibrarySort.RECENT) }
-    var searchVisible by rememberSaveable { mutableStateOf(false) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
 
     val savedPlaylists by catalog.savedPlaylists.collectAsState()
     val savedAlbums by catalog.savedAlbums.collectAsState()
@@ -126,6 +117,7 @@ fun LibraryScreen(
             .map { it.track }
             .distinctBy { it.id }
     }
+    val recentTracks = remember(historyTracks) { recentLibraryTracks(historyTracks) }
     val historyRank = remember(historyTracks) {
         historyTracks.withIndex().associate { (index, track) -> track.id to index }
     }
@@ -133,91 +125,52 @@ fun LibraryScreen(
         catalog.allArtists()
     }
 
-    val normalizedQuery = searchQuery.trim().lowercase()
-
-    val visiblePlaylists = remember(savedPlaylists, normalizedQuery, selectedSort) {
-        val filtered = if (normalizedQuery.isEmpty()) {
-            savedPlaylists
-        } else {
-            savedPlaylists.filter {
-                it.title.lowercase().contains(normalizedQuery) ||
-                    it.author.lowercase().contains(normalizedQuery)
-            }
-        }
+    val visiblePlaylists = remember(savedPlaylists, selectedSort) {
         when (selectedSort) {
-            LibrarySort.RECENT -> filtered
-            LibrarySort.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
-            LibrarySort.TITLE_DESC -> filtered.sortedByDescending { it.title.lowercase() }
-            LibrarySort.MOST_PLAYED -> filtered.sortedByDescending { it.trackIds.size }
+            LibrarySort.RECENT -> savedPlaylists
+            LibrarySort.TITLE_ASC -> savedPlaylists.sortedBy { it.title.lowercase() }
+            LibrarySort.TITLE_DESC -> savedPlaylists.sortedByDescending { it.title.lowercase() }
+            LibrarySort.MOST_PLAYED -> savedPlaylists.sortedByDescending { it.trackIds.size }
         }
     }
 
-    val visibleSongs = remember(allUserSongs, normalizedQuery, selectedSort, historyRank) {
-        val filtered = if (normalizedQuery.isEmpty()) {
-            allUserSongs
-        } else {
-            allUserSongs.filter {
-                it.title.lowercase().contains(normalizedQuery) ||
-                    it.artistName.lowercase().contains(normalizedQuery)
-            }
-        }
+    val visibleSongs = remember(allUserSongs, selectedSort, historyRank) {
         when (selectedSort) {
-            LibrarySort.RECENT -> filtered
-            LibrarySort.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
-            LibrarySort.TITLE_DESC -> filtered.sortedByDescending { it.title.lowercase() }
-            LibrarySort.MOST_PLAYED -> filtered.sortedBy { historyRank[it.id] ?: Int.MAX_VALUE }
+            LibrarySort.RECENT -> allUserSongs
+            LibrarySort.TITLE_ASC -> allUserSongs.sortedBy { it.title.lowercase() }
+            LibrarySort.TITLE_DESC -> allUserSongs.sortedByDescending { it.title.lowercase() }
+            LibrarySort.MOST_PLAYED -> allUserSongs.sortedBy { historyRank[it.id] ?: Int.MAX_VALUE }
         }
     }
 
-    val visibleAlbums = remember(savedAlbums, normalizedQuery, selectedSort) {
-        val filtered = if (normalizedQuery.isEmpty()) {
-            savedAlbums
-        } else {
-            savedAlbums.filter {
-                it.title.lowercase().contains(normalizedQuery) ||
-                    it.artistName.lowercase().contains(normalizedQuery)
-            }
-        }
+    val visibleAlbums = remember(savedAlbums, selectedSort) {
         when (selectedSort) {
-            LibrarySort.RECENT -> filtered
-            LibrarySort.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
-            LibrarySort.TITLE_DESC -> filtered.sortedByDescending { it.title.lowercase() }
-            LibrarySort.MOST_PLAYED -> filtered.sortedByDescending { it.trackIds.size }
+            LibrarySort.RECENT -> savedAlbums
+            LibrarySort.TITLE_ASC -> savedAlbums.sortedBy { it.title.lowercase() }
+            LibrarySort.TITLE_DESC -> savedAlbums.sortedByDescending { it.title.lowercase() }
+            LibrarySort.MOST_PLAYED -> savedAlbums.sortedByDescending { it.trackIds.size }
         }
     }
 
-    val visibleArtists = remember(artists, normalizedQuery, selectedSort, historyTracks) {
+    val visibleArtists = remember(artists, selectedSort, historyTracks) {
         val artistPlayCounts = historyTracks
             .mapNotNull { it.primaryArtistName?.lowercase() ?: it.artistName.lowercase().takeIf(String::isNotBlank) }
             .groupingBy { it }
             .eachCount()
-        val filtered = if (normalizedQuery.isEmpty()) {
-            artists
-        } else {
-            artists.filter { it.name.lowercase().contains(normalizedQuery) }
-        }
         when (selectedSort) {
-            LibrarySort.RECENT -> filtered
-            LibrarySort.TITLE_ASC -> filtered.sortedBy { it.name.lowercase() }
-            LibrarySort.TITLE_DESC -> filtered.sortedByDescending { it.name.lowercase() }
-            LibrarySort.MOST_PLAYED -> filtered.sortedByDescending { artistPlayCounts[it.name.lowercase()] ?: 0 }
+            LibrarySort.RECENT -> artists
+            LibrarySort.TITLE_ASC -> artists.sortedBy { it.name.lowercase() }
+            LibrarySort.TITLE_DESC -> artists.sortedByDescending { it.name.lowercase() }
+            LibrarySort.MOST_PLAYED -> artists.sortedByDescending { artistPlayCounts[it.name.lowercase()] ?: 0 }
         }
     }
 
-    val visibleDownloads = remember(offlineState.offlineTracks, normalizedQuery, selectedSort, historyRank) {
-        val filtered = if (normalizedQuery.isEmpty()) {
-            offlineState.offlineTracks
-        } else {
-            offlineState.offlineTracks.filter {
-                it.title.lowercase().contains(normalizedQuery) ||
-                    it.artistName.lowercase().contains(normalizedQuery)
-            }
-        }
+    val visibleDownloads = remember(offlineState.offlineTracks, selectedSort, historyRank) {
         when (selectedSort) {
-            LibrarySort.RECENT -> filtered
-            LibrarySort.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
-            LibrarySort.TITLE_DESC -> filtered.sortedByDescending { it.title.lowercase() }
-            LibrarySort.MOST_PLAYED -> filtered.sortedBy { historyRank[it.id] ?: Int.MAX_VALUE }
+            LibrarySort.RECENT -> offlineState.offlineTracks
+            LibrarySort.TITLE_ASC -> offlineState.offlineTracks.sortedBy { it.title.lowercase() }
+            LibrarySort.TITLE_DESC -> offlineState.offlineTracks.sortedByDescending { it.title.lowercase() }
+            LibrarySort.MOST_PLAYED -> offlineState.offlineTracks.sortedBy { historyRank[it.id] ?: Int.MAX_VALUE }
         }
     }
 
@@ -253,51 +206,7 @@ fun LibraryScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "library_header") {
-            LibraryHeader(
-                authState = authState,
-                searchActive = searchVisible,
-                onToggleSearch = {
-                    searchVisible = !searchVisible
-                    if (!searchVisible) searchQuery = ""
-                },
-                onCreatePlaylist = { showCreateDialog = true },
-            )
-        }
-
-        // Inline search inside Library
-        item(key = "library_search_bar") {
-            AnimatedVisibility(visible = searchVisible) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar en tu biblioteca") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(50),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = PaintIcons.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = PaintIcons.Close,
-                                    contentDescription = "Limpiar búsqueda",
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                )
-            }
+            LibraryHeader(authState)
         }
 
         // Sign-in prompt banner only when NOT authenticated
@@ -312,27 +221,26 @@ fun LibraryScreen(
         }
 
         // System quick lists: Me gusta + Descargas
-        if (normalizedQuery.isEmpty()) {
-            item(key = "quick_shortcuts") {
-                LibraryQuickShortcuts(
-                    likedCount = favoriteTracks.size,
-                    offlineState = offlineState,
-                    onSelectLiked = { selectedFilter = LibraryFilter.SONGS },
-                    onSelectDownloads = { selectedFilter = LibraryFilter.DOWNLOADS },
-                    onOpenLocalAudio = onOpenLocalAudio,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
+        item(key = "quick_shortcuts") {
+            LibraryQuickShortcuts(
+                likedCount = favoriteTracks.size,
+                offlineState = offlineState,
+                onSelectLiked = { selectedFilter = LibraryFilter.SONGS },
+                onSelectDownloads = { selectedFilter = LibraryFilter.DOWNLOADS },
+                onOpenLocalAudio = onOpenLocalAudio,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
 
-            // Recently played compact horizontal shelf
-            if (historyTracks.isNotEmpty()) {
-                item(key = "recent_history_shelf") {
-                    RecentlyPlayedShelf(
-                        tracks = historyTracks.take(12),
-                        currentTrackId = playbackState.current?.track?.id,
-                        onPlayTracks = onPlayTracks,
-                    )
-                }
+        if (recentTracks.isNotEmpty()) {
+            item(key = "recent_history_shelf") {
+                RecentlyPlayedShelf(
+                    tracks = recentTracks,
+                    currentTrackId = playbackState.current?.track?.id,
+                    isPlaying = playbackState.isPlaying,
+                    isLoading = playbackState.isLoading,
+                    onPlayTracks = onPlayTracks,
+                )
             }
         }
 
@@ -364,18 +272,8 @@ fun LibraryScreen(
                     item(key = "empty_playlists") {
                         LibraryEmptyState(
                             icon = PaintIcons.Library,
-                            title = if (normalizedQuery.isNotEmpty()) {
-                                "Sin coincidencias en playlists"
-                            } else {
-                                "Aún no tienes playlists"
-                            },
-                            subtitle = if (normalizedQuery.isNotEmpty()) {
-                                "Prueba con otro término en tu biblioteca."
-                            } else {
-                                "Crea una playlist o inicia sesión para sincronizar tus playlists guardadas."
-                            },
-                            actionLabel = if (normalizedQuery.isEmpty()) "Crear playlist" else null,
-                            onAction = { showCreateDialog = true },
+                            title = "Aún no tienes playlists",
+                            subtitle = "En el reproductor, toca Guardar para crear una playlist con la canción que estás escuchando.",
                         )
                     }
                 } else {
@@ -394,16 +292,8 @@ fun LibraryScreen(
                     item(key = "empty_songs") {
                         LibraryEmptyState(
                             icon = PaintIcons.HeartOutline,
-                            title = if (normalizedQuery.isNotEmpty()) {
-                                "Sin coincidencias en canciones"
-                            } else {
-                                "Sin canciones guardadas"
-                            },
-                            subtitle = if (normalizedQuery.isNotEmpty()) {
-                                "Prueba con otro título o artista."
-                            } else {
-                                "Toca el corazón en el reproductor para guardar tus canciones favoritas aquí."
-                            },
+                            title = "Sin canciones guardadas",
+                            subtitle = "Toca el corazón en el reproductor para guardar tus canciones favoritas aquí.",
                         )
                     }
                 } else {
@@ -428,16 +318,8 @@ fun LibraryScreen(
                     item(key = "empty_albums") {
                         LibraryEmptyState(
                             icon = PaintIcons.MusicNote,
-                            title = if (normalizedQuery.isNotEmpty()) {
-                                "Sin coincidencias en álbumes"
-                            } else {
-                                "Sin álbumes guardados"
-                            },
-                            subtitle = if (normalizedQuery.isNotEmpty()) {
-                                "Prueba con otro nombre de álbum o artista."
-                            } else {
-                                "Los álbumes guardados en tu cuenta de YouTube Music aparecerán aquí."
-                            },
+                            title = "Sin álbumes guardados",
+                            subtitle = "Los álbumes guardados en tu cuenta de YouTube Music aparecerán aquí.",
                         )
                     }
                 } else {
@@ -456,16 +338,8 @@ fun LibraryScreen(
                     item(key = "empty_artists") {
                         LibraryEmptyState(
                             icon = PaintIcons.MusicNote,
-                            title = if (normalizedQuery.isNotEmpty()) {
-                                "Sin coincidencias en artistas"
-                            } else {
-                                "Sin artistas seguidos"
-                            },
-                            subtitle = if (normalizedQuery.isNotEmpty()) {
-                                "Prueba con otro nombre de artista."
-                            } else {
-                                "Los artistas de tu biblioteca y favoritos aparecerán aquí."
-                            },
+                            title = "Sin artistas seguidos",
+                            subtitle = "Los artistas de tu biblioteca y favoritos aparecerán aquí.",
                         )
                     }
                 } else {
@@ -484,21 +358,19 @@ fun LibraryScreen(
                     item(key = "empty_downloads") {
                         LibraryEmptyState(
                             icon = PaintIcons.Download,
-                            title = if (normalizedQuery.isNotEmpty()) {
-                                "Sin coincidencias en descargas"
-                            } else if (offlineState.offlineModeEnabled) {
+                            title = if (offlineState.offlineModeEnabled) {
                                 "Modo sin conexión activo"
                             } else {
                                 "Sin descargas ni audio local"
                             },
                             subtitle = if (offlineState.offlineModeEnabled) {
                                 "Desactiva el modo sin conexión para descargar canciones o abrir archivos locales."
-                            } else if (onOpenLocalAudio != null && normalizedQuery.isEmpty()) {
+                            } else if (onOpenLocalAudio != null) {
                                 "Elige Descargar en el menú de una canción o abre un archivo de audio local."
                             } else {
                                 "Aquí aparecerán tus descargas y audios locales disponibles sin conexión."
                             },
-                            actionLabel = if (!offlineState.offlineModeEnabled && onOpenLocalAudio != null && normalizedQuery.isEmpty()) {
+                            actionLabel = if (!offlineState.offlineModeEnabled && onOpenLocalAudio != null) {
                                 "Abrir audio local"
                             } else {
                                 null
@@ -553,17 +425,6 @@ fun LibraryScreen(
                 }
             }
         }
-    }
-
-    if (showCreateDialog) {
-        CreatePlaylistDialog(
-            onDismiss = { showCreateDialog = false },
-            onCreate = { title, desc ->
-                val created = catalog.createPlaylist(title, desc)
-                showCreateDialog = false
-                onPlaylistCreated(created.title)
-            },
-        )
     }
 }
 
@@ -713,82 +574,37 @@ private fun DownloadsSummaryCard(
 }
 
 @Composable
-private fun LibraryHeader(
-    authState: AuthUiState,
-    searchActive: Boolean,
-    onToggleSearch: () -> Unit,
-    onCreatePlaylist: () -> Unit,
-) {
+private fun LibraryHeader(authState: AuthUiState) {
     val colors = MaterialTheme.colorScheme
     val isConnected = authState.status == AuthStatusUi.AUTHENTICATED
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Biblioteca",
-                style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
-                color = colors.onBackground,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isConnected) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.45f),
-                        ),
-                )
-                Text(
-                    text = if (isConnected) "Sincronizada con YouTube Music" else "Colección local",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
+        Text(
+            text = "Biblioteca",
+            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+            color = colors.onBackground,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            FilledTonalIconButton(
-                onClick = onToggleSearch,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (searchActive) colors.primary else colors.surfaceContainerHigh,
-                    contentColor = if (searchActive) colors.onPrimary else colors.onSurface,
-                ),
-            ) {
-                Icon(
-                    imageVector = if (searchActive) PaintIcons.Close else PaintIcons.Search,
-                    contentDescription = if (searchActive) "Cerrar búsqueda" else "Buscar en biblioteca",
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-
-            FilledTonalIconButton(
-                onClick = onCreatePlaylist,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = colors.primaryContainer,
-                    contentColor = colors.onPrimaryContainer,
-                ),
-            ) {
-                Icon(
-                    imageVector = PaintIcons.Plus,
-                    contentDescription = "Nueva playlist",
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isConnected) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.45f),
+                    ),
+            )
+            Text(
+                text = if (isConnected) "Sincronizada con YouTube Music" else "Colección local",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -970,16 +786,21 @@ private fun QuickShortcutTile(
     }
 }
 
+internal fun recentLibraryTracks(history: List<TrackUi>): List<TrackUi> =
+    history.asSequence().distinctBy { it.id }.take(12).toList()
+
 @Composable
 private fun RecentlyPlayedShelf(
     tracks: List<TrackUi>,
     currentTrackId: String?,
+    isPlaying: Boolean,
+    isLoading: Boolean,
     onPlayTracks: (List<TrackUi>, Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Escuchado recientemente",
+            text = "Recientes",
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             color = colors.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 20.dp),
@@ -988,29 +809,31 @@ private fun RecentlyPlayedShelf(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            itemsIndexed(tracks, key = { index, t -> "recent_${t.id}_$index" }) { index, track ->
+            itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
                 val isCurrent = track.id == currentTrackId
                 Column(
                     modifier = Modifier
                         .width(96.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onPlayTracks(tracks, index) }
                         .padding(bottom = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    ArtworkCover(
-                        palette = track.palette,
-                        title = track.title,
-                        thumbnailUrl = track.thumbnailUrl,
-                        size = 96.dp,
-                        shape = RoundedCornerShape(14.dp),
-                    )
+                    TrackArtwork(track, isCurrent, isPlaying, isLoading, side = 96.dp)
                     Text(
                         text = track.title,
+                        modifier = Modifier.padding(top = 4.dp),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                         ),
                         color = if (isCurrent) colors.primary else colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = track.primaryArtistName?.takeIf { it.isNotBlank() } ?: track.artistName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1354,53 +1177,4 @@ private fun LibraryEmptyState(
             }
         }
     }
-}
-
-@Composable
-private fun CreatePlaylistDialog(
-    onDismiss: () -> Unit,
-    onCreate: (title: String, description: String) -> Unit,
-) {
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        title = { Text("Nueva playlist") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Nombre") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Descripción (opcional)") },
-                    maxLines = 2,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onCreate(title.trim(), description.trim()) },
-                enabled = title.isNotBlank(),
-                shape = RoundedCornerShape(50),
-            ) {
-                Text("Crear")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancelar")
-            }
-        },
-    )
 }

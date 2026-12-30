@@ -206,15 +206,6 @@ class HomeStateTest {
         assertEquals(tracks.toSet(), (state.status as HomeUiStatus.Loaded).feed.tracks.toSet())
     }
 
-    @Test
-    fun recentShelfKeepsTheLatestVersionAndTwelveDistinctTracksInHistoryOrder() {
-        val tracks = songs(15)
-        val latest = tracks.first().copy(title = "Título actualizado")
-        val history = listOf(latest, latest) + tracks
-        assertEquals(listOf(latest) + tracks.drop(1).take(11), recentHomeTracks(history))
-        assertTrue(recentHomeTracks(emptyList()).isEmpty())
-    }
-
     private fun songs(count: Int): List<TrackUi> {
         val first = FakeCatalogGateway().allTracks().first()
         return List(count) { first.copy(id = "id-$it", title = "Canción $it") }

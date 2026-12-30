@@ -101,6 +101,8 @@ internal class PaintMusicAndroidViewModel(application: Application) : AndroidVie
 }
 
 class MainActivity : ComponentActivity() {
+    private var appViewModel: PaintMusicAndroidViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
 
@@ -111,6 +113,7 @@ class MainActivity : ComponentActivity() {
             this,
             ViewModelProvider.AndroidViewModelFactory.getInstance(application),
         )[PaintMusicAndroidViewModel::class.java]
+        appViewModel = runtime
 
         splashScreen.setOnExitAnimationListener { splashScreenView ->
             ObjectAnimator.ofFloat(splashScreenView.view, View.ALPHA, 1f, 0f).apply {
@@ -157,6 +160,11 @@ class MainActivity : ComponentActivity() {
                 onLocalAudioSelected = runtime::openLocalAudio,
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appViewModel?.appSettingsController?.onAppResumed()
     }
 }
 

@@ -16,6 +16,7 @@ import com.paintcore.UserSourceEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -52,6 +53,11 @@ internal class AndroidAppSettingsController(
     private val storageLock = Mutex()
     private val messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     override val downloadMessages = messages.asSharedFlow()
+    private val updateManager = AndroidAppUpdateManager(
+        context = appContext,
+        scope = scope,
+        onMessage = { messages.tryEmit(it) },
+    )
     @Volatile private var verifiedPaths = emptyMap<String, String>()
 
     fun downloadPath(track: TrackUi): String? = verifiedPaths[track.id]
@@ -121,13 +127,35 @@ internal class AndroidAppSettingsController(
                 isSupported = sdk != null,
             ),
             sponsorBlockEnabled = prefs.getBoolean(KEY_SPONSORBLOCK_ENABLED, true),
+            appUpdate = updateManager.state.value,
         ),
     )
     override val state: StateFlow<AppSettingsUiState> = _state.asStateFlow()
 
     init {
         refreshStorage()
+        scope.launch {
+            updateManager.state.collect { updateState ->
+                _state.update { it.copy(appUpdate = updateState) }
+            }
+        }
+        scope.launch {
+            delay(STARTUP_UPDATE_CHECK_DELAY_MS)
+            updateManager.checkForUpdates(manual = false)
+        }
     }
+
+    override fun checkForUpdates(manual: Boolean) = updateManager.checkForUpdates(manual)
+
+    override fun downloadAndInstallUpdate() = updateManager.downloadAndInstall()
+
+    override fun openUpdateReleasePage() = updateManager.openReleasePage()
+
+    override fun openInstallPermissionSettings() = updateManager.openInstallPermissionSettings()
+
+    override fun dismissUpdateBanner() = updateManager.dismissBanner()
+
+    fun onAppResumed() = updateManager.onAppResumed()
 
     override fun setThemeMode(mode: ThemeModeUi) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
@@ -413,5 +441,6 @@ internal class AndroidAppSettingsController(
         private const val KEY_SPONSORBLOCK_ENABLED = "sponsorblock_enabled"
         private const val OFFLINE_DIR_NAME = "offline_media"
         private const val MAX_OFFLINE_BYTES = 1024L * 1024L * 1024L // 1 GiB
+        private const val STARTUP_UPDATE_CHECK_DELAY_MS = 2_500L
     }
 }

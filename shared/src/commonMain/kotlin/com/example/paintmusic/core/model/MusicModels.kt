@@ -327,11 +327,109 @@ data class UserSourcesUiState(
     val errorMessage: String? = null,
 )
 
+enum class AppUpdateStatusUi {
+    IDLE,
+    CHECKING,
+    UP_TO_DATE,
+    AVAILABLE,
+    DOWNLOADING,
+    READY_TO_INSTALL,
+    NEEDS_INSTALL_PERMISSION,
+    ERROR,
+}
+
+data class AppUpdateUiState(
+    val isSupported: Boolean = false,
+    val currentVersion: String = "",
+    val latestVersion: String? = null,
+    val releaseTitle: String? = null,
+    val releaseNotes: String? = null,
+    val releaseUrl: String? = null,
+    val downloadUrl: String? = null,
+    val assetName: String? = null,
+    val assetSizeBytes: Long = 0L,
+    val downloadedBytes: Long = 0L,
+    val status: AppUpdateStatusUi = AppUpdateStatusUi.IDLE,
+    val errorMessage: String? = null,
+    val bannerDismissedForVersion: String? = null,
+) {
+    val hasUpdate: Boolean
+        get() = latestVersion != null && status in setOf(
+            AppUpdateStatusUi.AVAILABLE,
+            AppUpdateStatusUi.DOWNLOADING,
+            AppUpdateStatusUi.READY_TO_INSTALL,
+            AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION,
+        )
+
+    val showBanner: Boolean
+        get() = hasUpdate && latestVersion != bannerDismissedForVersion
+
+    val downloadProgress: Float?
+        get() = if (status == AppUpdateStatusUi.DOWNLOADING && assetSizeBytes > 0L) {
+            (downloadedBytes.toFloat() / assetSizeBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+}
+
+private data class ParsedReleaseVersion(
+    val core: List<Int>,
+    val preRelease: List<String>,
+)
+
+private fun parseReleaseVersion(raw: String): ParsedReleaseVersion? {
+    val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+    if (cleaned.isEmpty()) return null
+    val withoutBuild = cleaned.substringBefore('+')
+    val corePart = withoutBuild.substringBefore('-')
+    val prePart = withoutBuild.substringAfter('-', missingDelimiterValue = "")
+    val numbers = corePart.split('.')
+    if (numbers.isEmpty() || numbers.any { it.isEmpty() || !it.all(Char::isDigit) }) return null
+    val parsedCore = numbers.map { it.toIntOrNull() ?: return null }
+    val preTokens = if (prePart.isEmpty()) emptyList() else prePart.split('.').filter { it.isNotEmpty() }
+    return ParsedReleaseVersion(core = parsedCore, preRelease = preTokens)
+}
+
+/**
+ * Compara dos versiones tipo semver (`v0.1.0`, `1.0`, `0.2.0-beta.1`).
+ * Devuelve `< 0` si [candidate] es más nueva que [current], `0` si son iguales,
+ * o `> 0` si [current] es mayor.
+ */
+fun compareReleaseVersions(current: String, candidate: String): Int {
+    val left = parseReleaseVersion(current) ?: return 0
+    val right = parseReleaseVersion(candidate) ?: return 0
+    val maxParts = maxOf(left.core.size, right.core.size)
+    for (index in 0 until maxParts) {
+        val l = left.core.getOrElse(index) { 0 }
+        val r = right.core.getOrElse(index) { 0 }
+        if (l != r) return l.compareTo(r)
+    }
+    if (left.preRelease.isEmpty() && right.preRelease.isEmpty()) return 0
+    if (left.preRelease.isEmpty()) return 1
+    if (right.preRelease.isEmpty()) return -1
+    val maxPre = maxOf(left.preRelease.size, right.preRelease.size)
+    for (index in 0 until maxPre) {
+        val l = left.preRelease.getOrNull(index) ?: return -1
+        val r = right.preRelease.getOrNull(index) ?: return 1
+        val lNum = l.toIntOrNull()
+        val rNum = r.toIntOrNull()
+        val cmp = when {
+            lNum != null && rNum != null -> lNum.compareTo(rNum)
+            lNum != null -> -1
+            rNum != null -> 1
+            else -> l.compareTo(r)
+        }
+        if (cmp != 0) return cmp
+    }
+    return 0
+}
+
 data class AppSettingsUiState(
     val themeMode: ThemeModeUi = ThemeModeUi.SYSTEM,
     val offline: OfflineStorageUiState = OfflineStorageUiState(),
     val userSources: UserSourcesUiState = UserSourcesUiState(),
     val sponsorBlockEnabled: Boolean = true,
+    val appUpdate: AppUpdateUiState = AppUpdateUiState(),
 )
 
 fun formatByteSize(bytes: Long): String {

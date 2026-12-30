@@ -335,6 +335,9 @@ class PaintCoreSdk(
     suspend fun savedPlaylists() =
         catalog(PaintCoreJson::savedPlaylists, NativeBridge::nativeSavedPlaylists)
 
+    suspend fun editablePlaylists(videoId: String) =
+        catalog(PaintCoreJson::savedPlaylists) { NativeBridge.nativeEditablePlaylists(it, videoId) }
+
     suspend fun createPlaylist(title: String) =
         catalog(PaintCoreJson::savedPlaylistSummary) { NativeBridge.nativeCreatePlaylist(it, title) }
 

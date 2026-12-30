@@ -79,6 +79,10 @@ fun SettingsScreen(
     onRemoveUserSource: (String) -> Unit = {},
     onClearUserSourceError: () -> Unit = {},
     onToggleSponsorBlock: (Boolean) -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onDownloadOrInstallUpdate: () -> Unit = {},
+    onOpenInstallPermissionSettings: () -> Unit = {},
+    onOpenUpdateReleasePage: () -> Unit = {},
     onOpenSearch: (() -> Unit)? = null,
 ) {
     LaunchedEffect(Unit) { onRefreshStorage() }
@@ -156,6 +160,18 @@ fun SettingsScreen(
                         },
                         onToggleSource = onToggleUserSource,
                         onRemoveSource = onRemoveUserSource,
+                    )
+                }
+            }
+            if (appSettings.appUpdate.isSupported) {
+                item(key = "updates") {
+                    SectionTitle("Actualizaciones")
+                    AppUpdateCard(
+                        state = appSettings.appUpdate,
+                        onCheck = onCheckForUpdates,
+                        onDownloadOrInstall = onDownloadOrInstallUpdate,
+                        onOpenPermissionSettings = onOpenInstallPermissionSettings,
+                        onOpenReleasePage = onOpenUpdateReleasePage,
                     )
                 }
             }

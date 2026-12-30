@@ -31,10 +31,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,10 +77,7 @@ internal fun HomeScreen(
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val width = maxWidth.coerceAtMost(840.dp)
         val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
-        val recentSize = (width * 0.265f * fontScale).coerceIn(92.dp, 144.dp)
         val cardSize = (width * 0.39f * fontScale).coerceIn(124.dp, 184.dp)
-        val history = if (selectedMood == null) catalog.listeningHistory?.collectAsState()?.value else null
-        val recent = remember(history) { recentHomeTracks(history.orEmpty()) }
         val status = state.status
         val mix = state.mix
         val loaded = status as? HomeUiStatus.Loaded
@@ -114,19 +109,6 @@ internal fun HomeScreen(
                                 title = selectedMood?.label ?: "Tu mix",
                                 mix = mix,
                                 onPlay = { shuffle -> onPlayMix(mix.tracks, shuffle) },
-                            )
-                        }
-                    }
-
-                    if (recent.isNotEmpty()) {
-                        item(key = "recent") {
-                            RecentTracks(
-                                tracks = recent,
-                                side = recentSize,
-                                currentId = currentId,
-                                playing = isPlaying,
-                                loading = isLoading,
-                                onPlay = onPlayTrack,
                             )
                         }
                     }

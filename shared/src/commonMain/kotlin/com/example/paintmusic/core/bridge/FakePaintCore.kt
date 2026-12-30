@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.TimeSource
 
 private object SamplePalettes {
@@ -343,7 +345,9 @@ class FakeCatalogGateway : CatalogGateway {
             ),
         ),
     )
+    private val playlistWrites = Mutex()
     override val savedPlaylists: StateFlow<List<PlaylistUi>> = _savedPlaylists.asStateFlow()
+    override val supportsLocalPlaylistEdits = true
 
     private fun enrichTrack(track: TrackUi): TrackUi =
         track.copy(isFavorite = track.id in _favoriteTrackIds.value)
@@ -475,18 +479,31 @@ class FakeCatalogGateway : CatalogGateway {
         return nowFavorite
     }
 
-    override fun createPlaylist(title: String, description: String): PlaylistUi {
+    override suspend fun createPlaylist(
+        title: String,
+        description: String,
+        localOnly: Boolean,
+    ): PlaylistUi = playlistWrites.withLock {
+        require(title.isNotBlank())
         val created = PlaylistUi(
             id = "pl_user_${_savedPlaylists.value.size + 1}",
-            title = title.trim().ifEmpty { "Mi Playlist" },
+            title = title.trim(),
             author = "Tú",
             description = description.trim().ifEmpty { "Playlist creada en PaintMusic" },
             palette = SamplePalettes.MagentaVelvet,
-            trackIds = listOf("trk_1", "trk_3"),
+            trackIds = emptyList(),
             isUserSaved = true,
         )
         _savedPlaylists.update { listOf(created) + it }
-        return created
+        created
+    }
+
+    override suspend fun appendToPlaylist(playlistId: String, track: TrackUi): Boolean = playlistWrites.withLock {
+        val playlist = getPlaylist(playlistId) ?: return@withLock false
+        if (track.id in playlist.trackIds) return@withLock false
+        val updated = playlist.copy(trackIds = playlist.trackIds + track.id)
+        _savedPlaylists.update { items -> items.map { if (it.id == playlistId) updated else it } }
+        true
     }
 }
 

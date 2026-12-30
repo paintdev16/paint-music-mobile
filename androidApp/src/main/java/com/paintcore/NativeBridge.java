@@ -158,6 +158,8 @@ public final class NativeBridge {
 
     public static native String nativeSavedPlaylists(long handle);
 
+    public static native String nativeEditablePlaylists(long handle, String videoId);
+
     public static native String nativeCreatePlaylist(long handle, String title);
 
     public static native String nativeRenamePlaylist(long handle, String playlistId, String title);

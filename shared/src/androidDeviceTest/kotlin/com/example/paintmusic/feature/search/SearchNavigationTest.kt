@@ -24,7 +24,7 @@ class SearchNavigationTest {
         visible("Para ti")
 
         tap("Biblioteca")
-        visible("Buscar en biblioteca")
+        visible("Colección local")
         tap("Inicio")
         visible("Para ti")
         tap("Ajustes")
@@ -42,7 +42,7 @@ class SearchNavigationTest {
         assertTrue(searchField().performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
         visible("Borrar consulta")
         tap("Biblioteca")
-        visible("Buscar en biblioteca")
+        visible("Colección local")
         tap("Inicio")
         visible("Para ti")
         tap("Buscar música")

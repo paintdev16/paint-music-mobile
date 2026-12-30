@@ -52,6 +52,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -75,13 +77,17 @@ internal class AndroidPaintCoreCatalogGateway(
     var onAuthError: ((String) -> Unit)? = null
 
     @Volatile
-    private var authenticated: Boolean = false
+    private var activeSession: Any? = null
+    private val authenticated get() = activeSession != null
+    private val playlistWrites = Mutex()
 
     private val _homeRefreshTrigger = MutableStateFlow(0)
     override val homeRefreshTrigger: StateFlow<Int> = _homeRefreshTrigger.asStateFlow()
 
     private val remoteFavoriteIds = MutableStateFlow<Set<String>>(emptySet())
     private val remoteSavedPlaylists = MutableStateFlow<List<PlaylistUi>>(emptyList())
+    private val remoteOwnedPlaylistIds = MutableStateFlow<Set<String>>(emptySet())
+    private var remoteOwnedLoaded = false
     private val remoteSavedAlbums = MutableStateFlow<List<AlbumUi>>(emptyList())
     private val remoteLibrarySongs = MutableStateFlow<List<TrackUi>>(emptyList())
     private val remoteLibraryArtists = MutableStateFlow<List<ArtistUi>>(emptyList())
@@ -162,7 +168,10 @@ internal class AndroidPaintCoreCatalogGateway(
     override val supportsLocalPlaylistEdits get() = library != null
 
     suspend fun onAuthStateChanged(isAuthenticated: Boolean) {
-        authenticated = isAuthenticated
+        activeSession = if (isAuthenticated) Any() else null
+        remoteSavedPlaylists.value = emptyList()
+        remoteOwnedPlaylistIds.value = emptySet()
+        remoteOwnedLoaded = false
         homeFeedCache.clear()
         _homeRefreshTrigger.update { it + 1 }
         if (isAuthenticated) {
@@ -171,7 +180,6 @@ internal class AndroidPaintCoreCatalogGateway(
             historyRefreshJob?.cancel()
             synchronized(pendingRemoteTracks) { pendingRemoteTracks.clear() }
             remoteFavoriteIds.value = emptySet()
-            remoteSavedPlaylists.value = emptyList()
             remoteSavedAlbums.value = emptyList()
             remoteLibrarySongs.value = emptyList()
             remoteLibraryArtists.value = emptyList()
@@ -248,6 +256,7 @@ internal class AndroidPaintCoreCatalogGateway(
 
     private suspend fun syncAccountLibrary() {
         val instance = sdk ?: return
+        val session = activeSession ?: return
         coroutineScope {
             val favsJob = async { runCatching { instance.favoriteTracks() } }
             val playlistsJob = async { runCatching { instance.savedPlaylists() } }
@@ -262,6 +271,7 @@ internal class AndroidPaintCoreCatalogGateway(
             }.onFailure(::handleSdkFailure)
 
             playlistsJob.await().onSuccess { summaries ->
+                if (session !== activeSession) return@onSuccess
                 val mapped = summaries.map { summary ->
                     val existing = dynamicPlaylists[summary.browseId]
                     PlaylistUi(
@@ -275,7 +285,10 @@ internal class AndroidPaintCoreCatalogGateway(
                         isUserSaved = true,
                     ).also { dynamicPlaylists[it.id] = it }
                 }
-                remoteSavedPlaylists.value = mapped
+                // Keep confirmed creations that finished while the initial library was loading.
+                remoteSavedPlaylists.update { createdDuringSync ->
+                    (createdDuringSync + mapped).distinctBy { it.id.removePrefix("VL") }
+                }
             }.onFailure(::handleSdkFailure)
 
             albumsJob.await().onSuccess { collection ->
@@ -428,52 +441,116 @@ internal class AndroidPaintCoreCatalogGateway(
         return added
     }
 
-    override fun createPlaylist(title: String, description: String): PlaylistUi {
+    override suspend fun createPlaylist(
+        title: String,
+        description: String,
+        localOnly: Boolean,
+    ): PlaylistUi {
         val cleanedTitle = title.trim()
-        val instance = sdk
-        if (authenticated && instance != null && scope != null && cleanedTitle.isNotEmpty()) {
-            val optimistic = PlaylistUi(
-                id = "yt_pl_pending_${System.currentTimeMillis()}",
-                title = cleanedTitle,
+        require(cleanedTitle.isNotEmpty())
+        val session = activeSession
+        if (localOnly || session == null) {
+            return checkNotNull(library).createPlaylist(cleanedTitle, description)
+        }
+        return playlistWrites.withLock {
+            val created = playlistRequest(session) { it.createPlaylist(cleanedTitle) }
+            val playlist = PlaylistUi(
+                id = created.browseId,
+                title = created.title,
                 description = description.trim().ifEmpty { "Playlist de tu cuenta" },
                 author = "YouTube Music",
-                palette = paletteFor(cleanedTitle),
+                palette = paletteFor(created.browseId),
                 trackIds = emptyList(),
                 isUserSaved = true,
             )
-            scope.launch {
-                runCatching { instance.createPlaylist(cleanedTitle) }
-                    .onSuccess { created ->
-                        val synced = PlaylistUi(
-                            id = created.browseId,
-                            title = created.title,
-                            author = "YouTube Music",
-                            description = description.trim().ifEmpty { "Playlist de tu cuenta" },
-                            palette = paletteFor(created.browseId),
-                            trackIds = emptyList(),
-                            isUserSaved = true,
-                        )
-                        dynamicPlaylists[synced.id] = synced
-                        remoteSavedPlaylists.update { list ->
-                            (listOf(synced) + list.filterNot { it.id == synced.id })
-                        }
-                    }
-                    .onFailure(::handleSdkFailure)
+            dynamicPlaylists[playlist.id] = playlist
+            remoteOwnedPlaylistIds.update { it + playlist.id.removePrefix("VL") }
+            remoteSavedPlaylists.update { items ->
+                listOf(playlist) + items.filterNot { it.id == playlist.id }
             }
-            return optimistic
+            playlist
         }
-        return library?.createPlaylist(title, description) ?: fallback.createPlaylist(title, description)
     }
 
-    override fun appendToPlaylist(playlistId: String, track: TrackUi): Boolean {
-        if (!playlistId.startsWith("pl_local_") && authenticated && sdk != null && scope != null && isYoutubeVideoId(track.id)) {
-            scope.launch {
-                runCatching { sdk.addTrackToPlaylist(playlistId, track.id) }
-                    .onFailure(::handleSdkFailure)
+    override val filtersRemoteOwnedPlaylists: Boolean get() = true
+
+    override suspend fun editablePlaylistIds(trackId: String): Set<String>? {
+        val session = activeSession ?: return emptySet()
+        val instance = sdk ?: return emptySet()
+        if (!isYoutubeVideoId(trackId)) return remoteOwnedPlaylistIds.value
+        return try {
+            val owned = playlistRequest(session) { it.editablePlaylists(trackId) }
+            val normalizedIds = owned.mapTo(mutableSetOf()) { it.browseId.removePrefix("VL") }
+            // Conserva playlists recién creadas durante la sesión aunque YouTube tarde en reflejarlas.
+            val mergedIds = remoteOwnedPlaylistIds.value + normalizedIds
+            remoteOwnedPlaylistIds.value = mergedIds
+            remoteOwnedLoaded = true
+            val missing = owned.filter { summary ->
+                remoteSavedPlaylists.value.none { it.id.removePrefix("VL") == summary.browseId.removePrefix("VL") }
+            }.map { summary ->
+                dynamicPlaylists[summary.browseId] ?: PlaylistUi(
+                    id = summary.browseId,
+                    title = summary.title,
+                    author = "YouTube Music",
+                    description = "Playlist de tu cuenta",
+                    palette = paletteFor(summary.browseId),
+                    trackIds = emptyList(),
+                    isUserSaved = true,
+                ).also { dynamicPlaylists[it.id] = it }
             }
-            return true
+            if (missing.isNotEmpty()) {
+                remoteSavedPlaylists.update { existing ->
+                    (existing + missing).distinctBy { it.id.removePrefix("VL") }
+                }
+            }
+            mergedIds
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("PaintCoreCatalog", "No se pudieron obtener las playlists propias: ${error.message}")
+            if (remoteOwnedLoaded) remoteOwnedPlaylistIds.value else null
         }
-        return library?.appendToPlaylist(playlistId, withKnownDuration(track)) ?: false
+    }
+
+    override fun canAppendToPlaylist(playlist: PlaylistUi, track: TrackUi): Boolean =
+        if (playlist.id.startsWith("pl_local_")) {
+            library != null
+        } else {
+            authenticated && sdk != null &&
+                !track.id.startsWith("local-") && isYoutubeVideoId(track.id) &&
+                playlist.id.removePrefix("VL") in remoteOwnedPlaylistIds.value
+        }
+
+    override suspend fun appendToPlaylist(playlistId: String, track: TrackUi): Boolean {
+        if (playlistId.startsWith("pl_local_")) {
+            return checkNotNull(library).appendToPlaylist(playlistId, withKnownDuration(track))
+        }
+        val session = checkNotNull(activeSession)
+        return playlistWrites.withLock {
+            val playlist = remoteSavedPlaylists.value.firstOrNull { it.id == playlistId }
+                ?: error("La playlist ya no está en tu biblioteca")
+            require(canAppendToPlaylist(playlist, track))
+            val detail = dynamicPlaylists[playlistId] ?: playlist
+            if (track.id in playlist.trackIds || track.id in detail.trackIds) return@withLock false
+
+            // The catalog uses VL-prefixed browse IDs. Edits take the underlying playlist ID.
+            playlistRequest(session) { it.addTrackToPlaylist(playlistId.removePrefix("VL"), track.id) }
+            val updated = detail.copy(trackIds = detail.trackIds + track.id)
+            cachePlaylistDetail(playlistId, updated)
+            true
+        }
+    }
+
+    private suspend fun <T> playlistRequest(session: Any, request: suspend (PaintCoreSdk) -> T): T {
+        check(session === activeSession)
+        val result = try {
+            request(checkNotNull(sdk))
+        } catch (error: PaintCoreException) {
+            if (session === activeSession) handleSdkFailure(error)
+            throw error
+        }
+        check(session === activeSession)
+        return result
     }
 
     override fun getTrack(id: String): TrackUi? =
@@ -814,6 +891,22 @@ internal class AndroidPaintCoreCatalogGateway(
         return ArtistDetail(ui, tracks, albums)
     }
 
+    private fun cachePlaylistDetail(requestedId: String, detail: PlaylistUi) {
+        dynamicPlaylists[requestedId] = detail
+        dynamicPlaylists[detail.id] = detail
+        // The save sheet reads summaries. Keep their browse IDs and expose the songs we already loaded.
+        remoteSavedPlaylists.update { items ->
+            items.map { saved ->
+                if (saved.id.removePrefix("VL") == requestedId.removePrefix("VL")) {
+                    saved.copy(
+                        trackIds = detail.trackIds,
+                        thumbnailUrl = detail.thumbnailUrl ?: saved.thumbnailUrl,
+                    )
+                } else saved
+            }
+        }
+    }
+
     override suspend fun loadPlaylistDetail(id: String): PlaylistDetail? {
         val knownPlaylist = getPlaylist(id)
         if (knownPlaylist != null && (knownPlaylist.id.startsWith("pl_local_") || fallback.getPlaylist(id) != null)) {
@@ -832,8 +925,7 @@ internal class AndroidPaintCoreCatalogGateway(
             trackIds = tracks.map { it.id },
             thumbnailUrl = bestThumbnailUrl(playlist.thumbnails) ?: knownPlaylist?.thumbnailUrl,
         )
-        dynamicPlaylists[id] = ui
-        dynamicPlaylists[ui.id] = ui
+        cachePlaylistDetail(id, ui)
         val cursor = playlist.continuation?.let { RemotePlaylistCursor(id, it) }
         return PlaylistDetail(ui, tracks, cursor)
     }
@@ -844,8 +936,7 @@ internal class AndroidPaintCoreCatalogGateway(
         val newTracks = page.tracks.map { mapSdkTrack(it) }
         val tracks = detail.tracks + newTracks
         val playlist = detail.playlist.copy(trackIds = tracks.map { it.id })
-        dynamicPlaylists[cursor.requestedId] = playlist
-        dynamicPlaylists[playlist.id] = playlist
+        cachePlaylistDetail(cursor.requestedId, playlist)
         val consumed = cursor.consumed + cursor.continuation
         val next = page.continuation?.takeUnless { it in consumed }?.let {
             cursor.copy(continuation = it, consumed = consumed)
