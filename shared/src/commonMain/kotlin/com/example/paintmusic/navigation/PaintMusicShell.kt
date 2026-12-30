@@ -76,6 +76,8 @@ import com.example.paintmusic.core.bridge.PlaybackController
 import com.example.paintmusic.core.model.AppUpdateStatusUi
 import com.example.paintmusic.core.model.AuthStatusUi
 import com.example.paintmusic.core.model.AuthUiState
+import com.example.paintmusic.core.model.HomeItemUi
+import com.example.paintmusic.core.model.HomeSectionUi
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.ui.LocalTrackMenuActions
 import com.example.paintmusic.core.ui.PaintIcons
@@ -84,6 +86,7 @@ import com.example.paintmusic.feature.detail.AlbumDetailScreen
 import com.example.paintmusic.feature.detail.ArtistDetailScreen
 import com.example.paintmusic.feature.detail.PlaylistDetailScreen
 import com.example.paintmusic.feature.home.HomeScreen
+import com.example.paintmusic.feature.home.HomeSectionDetailScreen
 import com.example.paintmusic.feature.home.rememberHomeState
 import com.example.paintmusic.feature.library.LibraryScreen
 import com.example.paintmusic.feature.playlist.PlaylistSaveState
@@ -100,6 +103,7 @@ import com.example.paintmusic.feature.player.expandPlayerOnSwipe
 import com.example.paintmusic.feature.player.rememberLyricsContent
 import com.example.paintmusic.feature.queue.QueueSheet
 import com.example.paintmusic.feature.search.PaintMusicSearchBar
+import com.example.paintmusic.feature.search.SearchProfileButton
 import com.example.paintmusic.feature.settings.AppUpdateDialog
 import com.example.paintmusic.feature.settings.SettingsScreen
 import com.example.paintmusic.feature.settings.UpdateAvailableBanner
@@ -117,6 +121,7 @@ sealed interface DetailRoute {
     data class Artist(val id: String) : DetailRoute
     data class Album(val id: String) : DetailRoute
     data class Playlist(val id: String) : DetailRoute
+    data class HomeSection(val section: HomeSectionUi) : DetailRoute
 }
 
 @Composable
@@ -181,6 +186,16 @@ fun PaintMusicShell(
         detailStack.clear()
         isSearchOpen = true
     }
+
+    val profileButton: (@Composable () -> Unit)? = if (authState.status == AuthStatusUi.AUTHENTICATED) {
+        {
+            SearchProfileButton(avatarUrl = authState.avatarUrl) {
+                isSearchOpen = false
+                detailStack.clear()
+                activeTab = MainTab.SETTINGS
+            }
+        }
+    } else null
 
     fun playNext(track: TrackUi) {
         playback.playNext(track)
@@ -361,10 +376,37 @@ fun PaintMusicShell(
                             onEnqueue = ::enqueue,
                             onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
                         )
+
+                        is DetailRoute.HomeSection -> HomeSectionDetailScreen(
+                            section = activeDetail.section,
+                            currentTrackId = playbackState.current?.track?.id,
+                            isPlaying = playbackState.isPlaying,
+                            isLoading = playbackState.isLoading,
+                            bottomContentPadding = listBottomPadding,
+                            onBack = { detailStack.removeAt(detailStack.lastIndex) },
+                            onPlayTrack = { playback.playTrack(it) },
+                            onPlayTracks = { tracks, startIndex, shuffle ->
+                                playback.playTracks(tracks, startIndex, shuffle)
+                            },
+                            onPlayNext = ::playNext,
+                            onEnqueue = ::enqueue,
+                            onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
+                            onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
+                            onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
+                            onStartRadio = { radio ->
+                                when {
+                                    radio.seedTrack != null -> playback.playTrack(radio.seedTrack)
+                                    !radio.playlistId.isNullOrBlank() ->
+                                        detailStack.add(DetailRoute.Playlist(radio.playlistId))
+                                    else -> showToast("Esta radio no está disponible aún")
+                                }
+                            },
+                        )
                     }
                 } else if (isSearchOpen) {
                     PaintMusicSearchBar(
                         catalog = catalog,
+                        profileButton = profileButton,
                         playbackState = playbackState,
                         bottomContentPadding = listBottomPadding,
                         isInteractive = !isFullPlayerOpen && !isQueueOpen && audioPanel == null,
@@ -381,8 +423,11 @@ fun PaintMusicShell(
                         MainTab.HOME -> homeScrollState.SaveableStateProvider("home") {
                             HomeScreen(
                                 state = homeState,
+                                profileButton = profileButton,
                                 catalog = catalog,
-                                playbackState = playbackState,
+                                currentTrackId = playbackState.current?.track?.id,
+                                isPlaying = playbackState.isPlaying,
+                                isLoading = playbackState.isLoading,
                                 bottomContentPadding = listBottomPadding,
                                 onSearch = ::openSearch,
                                 onPlayTrack = { playback.playTrack(it) },
@@ -394,30 +439,63 @@ fun PaintMusicShell(
                                 onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
                                 onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
                                 onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
+                                onOpenSection = { section ->
+                                    detailStack.add(DetailRoute.HomeSection(section))
+                                },
+                                onStartRadio = { radio ->
+                                    when {
+                                        radio.seedTrack != null -> playback.playTrack(radio.seedTrack)
+                                        !radio.playlistId.isNullOrBlank() ->
+                                            detailStack.add(DetailRoute.Playlist(radio.playlistId))
+                                        else -> showToast("Esta radio no está disponible aún")
+                                    }
+                                },
+                                onOpenUnknown = { title ->
+                                    showToast("\"$title\" aún no tiene vista dedicada")
+                                },
                             )
                         }
 
-                        MainTab.LIBRARY -> LibraryScreen(
-                            onPlayDownloads = { tracks, index -> playback.playTracks(tracks, index) },
-                            onPlayTracks = { tracks, index -> playback.playTracks(tracks, index) },
-                            catalog = catalog,
-                            playbackState = playbackState,
-                            bottomContentPadding = listBottomPadding,
-                            onPlayTrack = { playback.playTrack(it) },
-                            onPlayNext = ::playNext,
-                            onEnqueue = ::enqueue,
-                            onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
-                            onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
-                            onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
-                            authState = authState,
-                            offlineState = appSettingsState.offline,
-                            onSignIn = { authController?.requestSignIn() },
-                            onSignOut = {
-                                authController?.signOut()
-                                showToast("Sesión cerrada")
-                            },
-                            onOpenLocalAudio = onOpenLocalAudio,
-                        )
+                        MainTab.LIBRARY -> homeScrollState.SaveableStateProvider("library") {
+                            val sessionHistory = remember(
+                                catalog.listeningHistory,
+                                playbackState.current?.track?.id,
+                                playbackState.played.size,
+                            ) {
+                                if (catalog.listeningHistory != null) {
+                                    emptyList()
+                                } else {
+                                    (listOfNotNull(playbackState.current) + playbackState.played.reversed())
+                                        .map { it.track }
+                                        .distinctBy { it.id }
+                                }
+                            }
+                            LibraryScreen(
+                                onPlayDownloads = { tracks, index -> playback.playTracks(tracks, index) },
+                                onPlayTracks = { tracks, index -> playback.playTracks(tracks, index) },
+                                catalog = catalog,
+                                currentTrackId = playbackState.current?.track?.id,
+                                isPlaying = playbackState.isPlaying,
+                                isLoading = playbackState.isLoading,
+                                bottomContentPadding = listBottomPadding,
+                                onPlayTrack = { playback.playTrack(it) },
+                                onPlayNext = ::playNext,
+                                onEnqueue = ::enqueue,
+                                onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
+                                onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
+                                onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
+                                authState = authState,
+                                offlineState = appSettingsState.offline,
+                                sessionHistoryTracks = sessionHistory,
+                                onSignIn = { authController?.requestSignIn() },
+                                onSignOut = {
+                                    authController?.signOut()
+                                    showToast("Sesión cerrada")
+                                },
+                                onOpenLocalAudio = onOpenLocalAudio,
+                                onRefreshStorage = appSettingsController::refreshStorage,
+                            )
+                        }
 
                         MainTab.SETTINGS -> SettingsScreen(
                             catalog = catalog,

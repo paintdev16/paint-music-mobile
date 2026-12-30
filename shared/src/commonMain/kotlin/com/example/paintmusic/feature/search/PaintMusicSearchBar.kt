@@ -94,6 +94,7 @@ fun PaintMusicSearchBar(
     onOpenArtist: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    profileButton: (@Composable () -> Unit)? = null,
 ) {
     val textFieldState = rememberTextFieldState()
     val focusRequester = remember { FocusRequester() }
@@ -215,6 +216,8 @@ fun PaintMusicSearchBar(
                         }) {
                             Icon(PaintIcons.Close, contentDescription = "Borrar consulta")
                         }
+                    } else {
+                        profileButton?.invoke()
                     }
                 },
             )

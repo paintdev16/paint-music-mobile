@@ -13,8 +13,12 @@ import com.example.paintmusic.core.bridge.PlaylistDetailCursor
 import com.example.paintmusic.core.model.AlbumUi
 import com.example.paintmusic.core.model.ArtistUi
 import com.example.paintmusic.core.model.CoverPalette
+import com.example.paintmusic.core.model.HomeFeedSource
 import com.example.paintmusic.core.model.HomeFeedUi
+import com.example.paintmusic.core.model.HomeItemUi
 import com.example.paintmusic.core.model.LyricLineUi
+import com.example.paintmusic.feature.home.classifyHomeSection
+import com.example.paintmusic.feature.home.isMixTitle
 import com.example.paintmusic.core.model.LyricWordUi
 import com.example.paintmusic.core.model.PlaylistUi
 import com.example.paintmusic.core.model.PodcastEpisodeUi
@@ -84,13 +88,24 @@ internal class AndroidPaintCoreCatalogGateway(
     private val _homeRefreshTrigger = MutableStateFlow(0)
     override val homeRefreshTrigger: StateFlow<Int> = _homeRefreshTrigger.asStateFlow()
 
+    private data class PendingFavoriteMutation(val value: Boolean, val token: Long)
+
     private val remoteFavoriteIds = MutableStateFlow<Set<String>>(emptySet())
+    private val remoteFavoritesLoaded = MutableStateFlow(false)
+    private val pendingFavoriteMutations = ConcurrentHashMap<String, PendingFavoriteMutation>()
+    private var favoriteMutationCounter = 0L
+    private var favoritesRefreshJob: Job? = null
     private val remoteSavedPlaylists = MutableStateFlow<List<PlaylistUi>>(emptyList())
+    private val confirmedSessionPlaylistIds = ConcurrentHashMap.newKeySet<String>()
     private val remoteOwnedPlaylistIds = MutableStateFlow<Set<String>>(emptySet())
     private var remoteOwnedLoaded = false
     private val remoteSavedAlbums = MutableStateFlow<List<AlbumUi>>(emptyList())
     private val remoteLibrarySongs = MutableStateFlow<List<TrackUi>>(emptyList())
     private val remoteLibraryArtists = MutableStateFlow<List<ArtistUi>>(emptyList())
+    private val _librarySyncing = MutableStateFlow(false)
+    private val _librarySyncError = MutableStateFlow<String?>(null)
+    private var librarySyncJob: Job? = null
+    private var librarySyncToken = 0L
     private data class PendingRemoteTrack(val track: TrackUi, val addedAtMs: Long)
 
     private val remoteHistory = MutableStateFlow<List<TrackUi>>(emptyList())
@@ -117,12 +132,28 @@ internal class AndroidPaintCoreCatalogGateway(
     private val dynamicArtists = ConcurrentHashMap<String, ArtistUi>()
     private val dynamicAlbums = ConcurrentHashMap<String, AlbumUi>()
     private val dynamicPlaylists = ConcurrentHashMap<String, PlaylistUi>()
-    private val homeFeedCache = ConcurrentHashMap<String, HomeFeedUi>()
+    private data class CachedHomeEntry(val feed: HomeFeedUi, val cachedAtMs: Long)
+    private val homeFeedCache = ConcurrentHashMap<String, CachedHomeEntry>()
     private val lyricsCache = LruCache<LyricsLookup, List<LyricLineUi>>(24)
 
+    override val isAuthenticatedCatalog: Boolean get() = authenticated
+
+    override fun forgottenFavoriteTracks(excludeIds: Set<String>, minAgeDays: Int): List<TrackUi> =
+        library?.forgottenFavoriteCandidates(minAgeDays = minAgeDays, excludeIds = excludeIds).orEmpty()
+
     override val favoriteTrackIds: StateFlow<Set<String>> = if (scope != null) {
-        combine(library?.favoriteTrackIds ?: fallback.favoriteTrackIds, remoteFavoriteIds) { local, remote ->
-            if (authenticated) remote + local else local
+        combine(
+            library?.favoriteTrackIds ?: fallback.favoriteTrackIds,
+            remoteFavoriteIds,
+            remoteFavoritesLoaded,
+        ) { local, remote, loaded ->
+            when {
+                !authenticated -> local
+                // Una vez cargados todos los favoritos remotos, YouTube Music es la fuente de verdad
+                // para los IDs de YouTube, preservando favoritos de archivos locales.
+                loaded -> remote + local.filterNot(::isYoutubeVideoId)
+                else -> remote + local
+            }
         }.stateIn(
             scope = scope,
             started = SharingStarted.Eagerly,
@@ -147,7 +178,24 @@ internal class AndroidPaintCoreCatalogGateway(
     }
 
     override val savedAlbums: StateFlow<List<AlbumUi>> = remoteSavedAlbums.asStateFlow()
+    override val savedArtists: StateFlow<List<ArtistUi>> = if (scope != null) {
+        combine(
+            remoteLibraryArtists,
+            library?.favoriteTrackIds ?: fallback.favoriteTrackIds,
+            library?.listeningHistory ?: MutableStateFlow(emptyList()),
+        ) { remote, _, _ ->
+            mergeArtists(remote)
+        }.stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = mergeArtists(remoteLibraryArtists.value),
+        )
+    } else {
+        MutableStateFlow(mergeArtists(remoteLibraryArtists.value))
+    }
     override val librarySongs: StateFlow<List<TrackUi>> = remoteLibrarySongs.asStateFlow()
+    override val librarySyncing: StateFlow<Boolean> = _librarySyncing.asStateFlow()
+    override val librarySyncError: StateFlow<String?> = _librarySyncError.asStateFlow()
 
     override val listeningHistory: StateFlow<List<TrackUi>>? = if (scope != null && library != null) {
         combine(library.listeningHistory, remoteHistory) { local, remote ->
@@ -167,18 +215,39 @@ internal class AndroidPaintCoreCatalogGateway(
 
     override val supportsLocalPlaylistEdits get() = library != null
 
+    override fun refreshLibrary(force: Boolean) {
+        val coroutineScope = scope ?: return
+        if (!authenticated || sdk == null) {
+            _librarySyncError.value = null
+            return
+        }
+        if (!force && _librarySyncing.value) return
+        librarySyncJob?.cancel()
+        librarySyncJob = coroutineScope.launch {
+            syncAccountLibrary()
+        }
+    }
+
     suspend fun onAuthStateChanged(isAuthenticated: Boolean) {
         activeSession = if (isAuthenticated) Any() else null
+        librarySyncJob?.cancel()
+        librarySyncJob = null
+        historyRefreshJob?.cancel()
+        favoritesRefreshJob?.cancel()
+        confirmedSessionPlaylistIds.clear()
         remoteSavedPlaylists.value = emptyList()
         remoteOwnedPlaylistIds.value = emptySet()
         remoteOwnedLoaded = false
+        _librarySyncError.value = null
+        _librarySyncing.value = false
         homeFeedCache.clear()
         _homeRefreshTrigger.update { it + 1 }
         if (isAuthenticated) {
             syncAccountLibrary()
         } else {
-            historyRefreshJob?.cancel()
+            pendingFavoriteMutations.clear()
             synchronized(pendingRemoteTracks) { pendingRemoteTracks.clear() }
+            remoteFavoritesLoaded.value = false
             remoteFavoriteIds.value = emptySet()
             remoteSavedAlbums.value = emptyList()
             remoteLibrarySongs.value = emptyList()
@@ -206,37 +275,114 @@ internal class AndroidPaintCoreCatalogGateway(
     fun refreshRemoteHistory(delayMs: Long = 0L, authoritative: Boolean = false) {
         val instance = sdk ?: return
         val coroutineScope = scope ?: return
-        if (!authenticated) return
+        val session = activeSession ?: return
         historyRefreshJob?.cancel()
         historyRefreshJob = coroutineScope.launch {
             if (delayMs > 0L) delay(delayMs)
-            if (!authenticated) return@launch
-            runCatching { instance.playbackHistory() }
-                .onSuccess { page ->
-                    if (!authenticated) return@onSuccess
-                    val server = page.tracks.map { mapSdkTrack(it) }.distinctBy { it.id }
-                    val serverIds = server.mapTo(mutableSetOf()) { it.id }
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    val ttlMs = if (authoritative) PENDING_AUTH_GRACE_MS else PENDING_HISTORY_TTL_MS
-                    val stillPending = synchronized(pendingRemoteTracks) {
-                        serverIds.forEach { pendingRemoteTracks.remove(it) }
-                        prunePendingLocked(now, ttlMs)
-                        pendingRemoteTracks.values.map { it.track }.reversed()
-                    }
-                    Log.i(
-                        TAG,
-                        "refreshRemoteHistory auth=$authoritative server=${server.size} pending=${stillPending.size} serverTop=${server.firstOrNull()?.id}",
-                    )
-                    remoteHistory.value = if (stillPending.isEmpty()) {
-                        server
-                    } else {
-                        (stillPending + server).distinctBy { it.id }
-                    }
+            if (session !== activeSession) return@launch
+            loadAllRemoteHistory(instance, session, authoritative = authoritative, maxPages = 1)
+        }
+    }
+
+    private suspend fun loadAllRemoteHistory(
+        instance: PaintCoreSdk,
+        session: Any,
+        authoritative: Boolean,
+        maxPages: Int,
+    ): Result<Unit> {
+        val collected = mutableListOf<TrackUi>()
+        val seenTokens = mutableSetOf<String>()
+        var continuation: String? = null
+        var pageCount = 0
+        try {
+            while (pageCount < maxPages) {
+                if (session !== activeSession) return Result.success(Unit)
+                val page = instance.playbackHistory(continuation)
+                if (session !== activeSession) return Result.success(Unit)
+                pageCount++
+                collected.addAll(page.tracks.map { mapSdkTrack(it) })
+                val next = page.continuation?.takeIf { it.isNotBlank() }
+                if (next == null || !seenTokens.add(next)) break
+                continuation = next
+            }
+            val server = collected.distinctBy { it.id }
+            publishRemoteHistory(server, authoritative, pageCount)
+            return Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (session !== activeSession) return Result.success(Unit)
+            Log.w(TAG, "No se pudo actualizar el historial remoto: ${error.message}")
+            if (pageCount == 0) {
+                handleSdkFailure(error)
+                return Result.failure(error)
+            }
+            val server = collected.distinctBy { it.id }
+            if (server.isNotEmpty()) {
+                publishRemoteHistory(server, authoritative, pageCount)
+            }
+            return Result.success(Unit)
+        }
+    }
+
+    private fun publishRemoteHistory(server: List<TrackUi>, authoritative: Boolean, pageCount: Int) {
+        val serverIds = server.mapTo(mutableSetOf()) { it.id }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val ttlMs = if (authoritative) PENDING_AUTH_GRACE_MS else PENDING_HISTORY_TTL_MS
+        val stillPending = synchronized(pendingRemoteTracks) {
+            serverIds.forEach { pendingRemoteTracks.remove(it) }
+            prunePendingLocked(now, ttlMs)
+            pendingRemoteTracks.values.map { it.track }.reversed()
+        }
+        Log.i(
+            TAG,
+            "refreshRemoteHistory auth=$authoritative pages=$pageCount server=${server.size} pending=${stillPending.size} serverTop=${server.firstOrNull()?.id}",
+        )
+        remoteHistory.value = if (stillPending.isEmpty()) {
+            server
+        } else {
+            (stillPending + server).distinctBy { it.id }
+        }
+    }
+
+    private suspend fun loadAllLibraryCollection(
+        instance: PaintCoreSdk,
+        session: Any,
+        token: Long,
+        kind: LibraryKind,
+        onPage: (List<com.paintcore.LibraryCollectionItemModel>) -> Unit,
+    ): Result<Unit> {
+        val accumulated = mutableListOf<com.paintcore.LibraryCollectionItemModel>()
+        val seenCursors = mutableSetOf<Long>()
+        var cursorId: Long? = null
+        var pageCount = 0
+        try {
+            while (pageCount < MAX_LIBRARY_PAGES) {
+                if (session !== activeSession || token != librarySyncToken) return Result.success(Unit)
+                val page = instance.libraryCollection(kind, cursorId)
+                if (session !== activeSession || token != librarySyncToken) return Result.success(Unit)
+                pageCount++
+                if (page.items.isNotEmpty()) {
+                    accumulated.addAll(page.items)
+                    onPage(accumulated.toList())
+                } else if (pageCount == 1) {
+                    onPage(emptyList())
                 }
-                .onFailure { error ->
-                    Log.w(TAG, "No se pudo actualizar el historial remoto: ${error.message}")
-                    handleSdkFailure(error)
-                }
+                val next = page.cursorId?.takeIf { it >= 0L }
+                if (next == null || !seenCursors.add(next)) break
+                cursorId = next
+            }
+            return Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (session !== activeSession) return Result.success(Unit)
+            Log.w(TAG, "No se pudo sincronizar biblioteca (${kind.name}): ${error.message}")
+            if (pageCount == 0) {
+                handleSdkFailure(error)
+                return Result.failure(error)
+            }
+            return Result.success(Unit)
         }
     }
 
@@ -257,118 +403,169 @@ internal class AndroidPaintCoreCatalogGateway(
     private suspend fun syncAccountLibrary() {
         val instance = sdk ?: return
         val session = activeSession ?: return
-        coroutineScope {
-            val favsJob = async { runCatching { instance.favoriteTracks() } }
-            val playlistsJob = async { runCatching { instance.savedPlaylists() } }
-            val albumsJob = async { runCatching { instance.libraryCollection(LibraryKind.Albums) } }
-            val songsJob = async { runCatching { instance.libraryCollection(LibraryKind.Songs) } }
-            val historyJob = async { runCatching { instance.playbackHistory() } }
-            val artistsJob = async { runCatching { instance.libraryCollection(LibraryKind.Artists) } }
-
-            favsJob.await().onSuccess { page ->
-                val tracks = page.tracks.map { mapSdkTrack(it) }
-                remoteFavoriteIds.value = tracks.mapTo(mutableSetOf()) { it.id }
-            }.onFailure(::handleSdkFailure)
-
-            playlistsJob.await().onSuccess { summaries ->
-                if (session !== activeSession) return@onSuccess
-                val mapped = summaries.map { summary ->
-                    val existing = dynamicPlaylists[summary.browseId]
-                    PlaylistUi(
-                        id = summary.browseId,
-                        title = summary.title,
-                        author = existing?.author ?: "YouTube Music",
-                        description = existing?.description ?: "Playlist de tu cuenta",
-                        palette = paletteFor(summary.browseId),
-                        trackIds = existing?.trackIds.orEmpty(),
-                        thumbnailUrl = existing?.thumbnailUrl,
-                        isUserSaved = true,
-                    ).also { dynamicPlaylists[it.id] = it }
+        val token = ++librarySyncToken
+        _librarySyncing.value = true
+        _librarySyncError.value = null
+        val failedSections = mutableListOf<String>()
+        try {
+            coroutineScope {
+                val favsJob = async { loadAllRemoteFavorites(instance, session) }
+                val playlistsJob = async {
+                    runCatching { instance.savedPlaylists() }
+                        .onSuccess { summaries ->
+                            if (session !== activeSession || token != librarySyncToken) return@onSuccess
+                            val mapped = summaries.map { summary ->
+                                val existing = dynamicPlaylists[summary.browseId]
+                                val cleanId = summary.browseId.removePrefix("VL")
+                                confirmedSessionPlaylistIds.remove(cleanId)
+                                PlaylistUi(
+                                    id = summary.browseId,
+                                    title = summary.title,
+                                    author = existing?.author ?: "YouTube Music",
+                                    description = existing?.description ?: "Playlist de tu cuenta",
+                                    palette = paletteFor(summary.browseId),
+                                    trackIds = existing?.trackIds.orEmpty(),
+                                    thumbnailUrl = existing?.thumbnailUrl,
+                                    isUserSaved = true,
+                                ).also { dynamicPlaylists[it.id] = it }
+                            }
+                            remoteSavedPlaylists.update { previous ->
+                                val pendingCreated = previous.filter {
+                                    it.id.removePrefix("VL") in confirmedSessionPlaylistIds
+                                }
+                                (pendingCreated + mapped).distinctBy { it.id.removePrefix("VL") }
+                            }
+                        }
+                        .onFailure { error ->
+                            if (error is CancellationException) throw error
+                            if (session === activeSession && token == librarySyncToken) {
+                                Log.w(TAG, "No se pudieron sincronizar playlists: ${error.message}")
+                                handleSdkFailure(error)
+                            }
+                        }
                 }
-                // Keep confirmed creations that finished while the initial library was loading.
-                remoteSavedPlaylists.update { createdDuringSync ->
-                    (createdDuringSync + mapped).distinctBy { it.id.removePrefix("VL") }
-                }
-            }.onFailure(::handleSdkFailure)
-
-            albumsJob.await().onSuccess { collection ->
-                val mapped = collection.items.map { item ->
-                    val album = AlbumUi(
-                        id = item.id,
-                        title = item.title,
-                        artistName = item.artists.joinToString(", ").ifEmpty { "YouTube Music" },
-                        artistId = "",
-                        year = "",
-                        subtitle = "Álbum guardado",
-                        palette = paletteFor(item.id),
-                        trackIds = emptyList(),
-                        thumbnailUrl = bestThumbnailUrl(item.thumbnails),
-                    )
-                    dynamicAlbums[album.id] = album
-                    album
-                }.distinctBy { it.id }
-                remoteSavedAlbums.value = mapped
-            }.onFailure(::handleSdkFailure)
-
-            songsJob.await().onSuccess { collection ->
-                val mapped = collection.items.mapNotNull { item ->
-                    val sdkTrack = item.track
-                    if (sdkTrack != null) {
-                        mapSdkTrack(
-                            track = sdkTrack,
-                            fallbackDurationSec = (item.durationSeconds ?: 0L).toInt(),
-                        )
-                    } else if (item.id.isNotBlank()) {
-                        cacheTrack(
-                            TrackUi(
+                val albumsJob = async {
+                    loadAllLibraryCollection(instance, session, token, LibraryKind.Albums) { items ->
+                        val mapped = items.map { item ->
+                            val existing = dynamicAlbums[item.id]
+                            val album = AlbumUi(
                                 id = item.id,
                                 title = item.title,
-                                artistName = item.artists.joinToString(", ").ifEmpty { "YouTube Music" },
-                                artistId = "yt_art_${item.id}",
-                                albumTitle = "Biblioteca",
-                                albumId = "yt_alb_${item.id}",
-                                durationSec = (item.durationSeconds ?: 0L).toInt(),
-                                playCountText = "En tu biblioteca",
+                                artistName = item.artists.joinToString(", ").ifEmpty {
+                                    existing?.artistName ?: "YouTube Music"
+                                },
+                                artistId = existing?.artistId.orEmpty(),
+                                year = existing?.year.orEmpty(),
+                                subtitle = existing?.subtitle?.takeIf { it.isNotBlank() } ?: "Álbum guardado",
                                 palette = paletteFor(item.id),
-                                thumbnailUrl = bestThumbnailUrl(item.thumbnails),
-                                isFavorite = item.id in favoriteTrackIds.value,
-                                primaryArtistName = item.artists.firstOrNull(),
-                            ),
-                        )
-                    } else {
-                        null
+                                trackIds = existing?.trackIds.orEmpty(),
+                                thumbnailUrl = bestThumbnailUrl(item.thumbnails) ?: existing?.thumbnailUrl,
+                            )
+                            dynamicAlbums[album.id] = album
+                            album
+                        }.distinctBy { it.id }
+                        remoteSavedAlbums.value = mapped
                     }
-                }.distinctBy { it.id }
-                remoteLibrarySongs.value = mapped
-            }.onFailure(::handleSdkFailure)
-
-            historyJob.await()
-                .onSuccess { page ->
-                    remoteHistory.value = page.tracks.map { mapSdkTrack(it) }.distinctBy { it.id }
                 }
-                .onFailure { error ->
-                    Log.w(TAG, "No se pudo cargar el historial remoto: ${error.message}")
-                    handleSdkFailure(error)
+                val songsJob = async {
+                    loadAllLibraryCollection(instance, session, token, LibraryKind.Songs) { items ->
+                        val favIds = favoriteTrackIds.value
+                        val mapped = items.mapNotNull { item ->
+                            val sdkTrack = item.track
+                            if (sdkTrack != null) {
+                                mapSdkTrack(
+                                    track = sdkTrack,
+                                    fallbackDurationSec = (item.durationSeconds ?: 0L).toInt(),
+                                )
+                            } else if (item.id.isNotBlank()) {
+                                cacheTrack(
+                                    TrackUi(
+                                        id = item.id,
+                                        title = item.title,
+                                        artistName = item.artists.joinToString(", ").ifEmpty { "YouTube Music" },
+                                        artistId = "yt_art_${item.id}",
+                                        albumTitle = "Biblioteca",
+                                        albumId = "yt_alb_${item.id}",
+                                        durationSec = (item.durationSeconds ?: 0L).toInt(),
+                                        playCountText = "En tu biblioteca",
+                                        palette = paletteFor(item.id),
+                                        thumbnailUrl = bestThumbnailUrl(item.thumbnails),
+                                        isFavorite = item.id in favIds,
+                                        primaryArtistName = item.artists.firstOrNull(),
+                                    ),
+                                )
+                            } else {
+                                null
+                            }
+                        }.distinctBy { it.id }
+                        remoteLibrarySongs.value = mapped
+                    }
                 }
-
-            artistsJob.await().onSuccess { collection ->
-                val mapped = collection.items.map { item ->
-                    val artist = ArtistUi(
-                        id = item.id,
-                        name = item.title,
-                        monthlyListeners = "En tu biblioteca",
-                        bio = "Artista de tu biblioteca de YouTube Music",
-                        palette = paletteFor(item.id),
-                        topTrackIds = emptyList(),
-                        albumIds = emptyList(),
-                        thumbnailUrl = bestThumbnailUrl(item.thumbnails),
+                val historyJob = async {
+                    loadAllRemoteHistory(
+                        instance = instance,
+                        session = session,
+                        authoritative = true,
+                        maxPages = MAX_HISTORY_PAGES,
                     )
-                    dynamicArtists[artist.id] = artist
-                    artist
-                }.distinctBy { it.id }
-                remoteLibraryArtists.value = mapped
-            }.onFailure(::handleSdkFailure)
+                }
+                val artistsJob = async {
+                    loadAllLibraryCollection(instance, session, token, LibraryKind.Artists) { items ->
+                        val mapped = items.map { item ->
+                            val existing = dynamicArtists[item.id]
+                            val artist = ArtistUi(
+                                id = item.id,
+                                name = item.title,
+                                monthlyListeners = existing?.monthlyListeners?.takeIf { it.isNotBlank() }
+                                    ?: "En tu biblioteca",
+                                bio = existing?.bio?.takeIf { it.isNotBlank() }
+                                    ?: "Artista de tu biblioteca de YouTube Music",
+                                palette = paletteFor(item.id),
+                                topTrackIds = existing?.topTrackIds.orEmpty(),
+                                albumIds = existing?.albumIds.orEmpty(),
+                                thumbnailUrl = bestThumbnailUrl(item.thumbnails) ?: existing?.thumbnailUrl,
+                            )
+                            dynamicArtists[artist.id] = artist
+                            artist
+                        }.distinctBy { it.id }
+                        remoteLibraryArtists.value = mapped
+                    }
+                }
+
+                if (!favsJob.await()) failedSections.add("Me gusta")
+                if (playlistsJob.await().isFailure) failedSections.add("playlists")
+                if (albumsJob.await().isFailure) failedSections.add("álbumes")
+                if (songsJob.await().isFailure) failedSections.add("canciones")
+                if (artistsJob.await().isFailure) failedSections.add("artistas")
+                if (historyJob.await().isFailure) failedSections.add("historial")
+            }
+
+            if (session === activeSession && token == librarySyncToken && failedSections.isNotEmpty()) {
+                _librarySyncError.value = if (failedSections.size >= 4) {
+                    "No se pudo sincronizar tu biblioteca. Revisa tu conexión e inténtalo de nuevo."
+                } else {
+                    "No se pudo actualizar: ${failedSections.joinToString(", ")}."
+                }
+            }
+        } finally {
+            if (token == librarySyncToken) {
+                _librarySyncing.value = false
+            }
         }
+    }
+
+    private fun mergeArtists(remote: List<ArtistUi>): List<ArtistUi> {
+        val accountArtists = if (authenticated) remote else emptyList()
+        val savedArtists = if (library == null) {
+            fallback.allArtists()
+        } else {
+            (library.favoriteTracks() + library.listeningHistory.value).mapNotNull { track ->
+                track.artistId.takeIf { it.isNotBlank() && !it.startsWith("yt_art_") }?.let { id ->
+                    dynamicArtists[id] ?: ArtistUi(id, track.artistName, "", "", track.palette, emptyList(), emptyList())
+                }
+            }
+        }
+        return (accountArtists + savedArtists).distinctBy { it.id }
     }
 
     private fun handleSdkFailure(error: Throwable) {
@@ -382,19 +579,7 @@ internal class AndroidPaintCoreCatalogGateway(
 
     override fun allPlaylists(): List<PlaylistUi> = savedPlaylists.value
 
-    override fun allArtists(): List<ArtistUi> {
-        val accountArtists = if (authenticated) remoteLibraryArtists.value else emptyList()
-        val savedArtists = if (library == null) {
-            fallback.allArtists()
-        } else {
-            (library.favoriteTracks() + library.listeningHistory.value).mapNotNull { track ->
-                track.artistId.takeIf { it.isNotBlank() && !it.startsWith("yt_art_") }?.let { id ->
-                    dynamicArtists[id] ?: ArtistUi(id, track.artistName, "", "", track.palette, emptyList(), emptyList())
-                }
-            }
-        }
-        return (accountArtists + savedArtists).distinctBy { it.id }
-    }
+    override fun allArtists(): List<ArtistUi> = savedArtists.value
 
     override fun recordSearch(query: String) {
         if (library != null) library.recordSearch(query) else fallback.recordSearch(query)
@@ -404,38 +589,125 @@ internal class AndroidPaintCoreCatalogGateway(
         if (library != null) library.removeRecentSearch(query) else fallback.removeRecentSearch(query)
     }
 
-    override fun toggleFavorite(trackId: String): Boolean {
-        val added = if (authenticated && isYoutubeVideoId(trackId)) {
-            val currentlyFav = trackId in favoriteTrackIds.value
-            val nextFav = !currentlyFav
-            remoteFavoriteIds.update { current ->
-                if (nextFav) {
-                    buildSet {
-                        add(trackId)
-                        addAll(current)
-                    }
-                } else {
-                    current - trackId
+    fun refreshRemoteFavorites() {
+        val instance = sdk ?: return
+        val coroutineScope = scope ?: return
+        val session = activeSession ?: return
+        favoritesRefreshJob?.cancel()
+        favoritesRefreshJob = coroutineScope.launch {
+            loadAllRemoteFavorites(instance, session)
+        }
+    }
+
+    private suspend fun loadAllRemoteFavorites(instance: PaintCoreSdk, session: Any): Boolean {
+        val collected = linkedSetOf<String>()
+        val seenTokens = mutableSetOf<String>()
+        var continuation: String? = null
+        var pageCount = 0
+        var reachedEnd = false
+        try {
+            while (pageCount < MAX_FAVORITE_PAGES) {
+                if (session !== activeSession) return true
+                val page = instance.favoriteTracks(continuation)
+                if (session !== activeSession) return true
+                pageCount++
+                val mapped = page.tracks.map { mapSdkTrack(it) }
+                mapped.forEach { collected.add(it.id) }
+                remoteFavoriteIds.value = applyPendingFavoriteMutations(collected)
+                val next = page.continuation?.takeIf { it.isNotBlank() }
+                if (next == null) {
+                    reachedEnd = true
+                    break
+                }
+                if (!seenTokens.add(next)) break
+                continuation = next
+            }
+            if (session === activeSession && reachedEnd) {
+                // Solo marcamos la fuente remota como completa cuando YouTube Music devolvió todas las páginas.
+                remoteFavoritesLoaded.value = true
+                remoteFavoriteIds.value = applyPendingFavoriteMutations(collected)
+            }
+            return true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (session === activeSession) {
+                Log.w(TAG, "No se pudieron sincronizar todos los favoritos remotos: ${error.message}")
+                if (pageCount == 0) {
+                    handleSdkFailure(error)
+                    return false
                 }
             }
+            return true
+        }
+    }
+
+    private fun applyPendingFavoriteMutations(base: Set<String>): Set<String> {
+        if (pendingFavoriteMutations.isEmpty()) return base.toSet()
+        val merged = base.toMutableSet()
+        pendingFavoriteMutations.forEach { (id, mutation) ->
+            if (mutation.value) merged.add(id) else merged.remove(id)
+        }
+        return merged
+    }
+
+    override fun toggleFavorite(trackId: String): Boolean {
+        val added = if (authenticated && isYoutubeVideoId(trackId)) {
+            val session = activeSession
+            val wasRemoteFav = trackId in remoteFavoriteIds.value
+            val wasLocalFav = library?.favoriteTrackIds?.value?.contains(trackId) == true
+            val currentlyFav = trackId in favoriteTrackIds.value
+            val nextFav = !currentlyFav
+            val token = ++favoriteMutationCounter
+            pendingFavoriteMutations[trackId] = PendingFavoriteMutation(nextFav, token)
+
+            remoteFavoriteIds.update { current ->
+                if (nextFav) current + trackId else current - trackId
+            }
             if (library != null) {
-                val localFav = trackId in library.favoriteTrackIds.value
-                if (localFav != nextFav) {
+                if (!nextFav) {
+                    library.removeFavoriteById(trackId)
+                } else if (!wasLocalFav) {
                     getTrack(trackId)?.let(library::toggleFavorite)
                 }
             }
             val instance = sdk
             if (instance != null && scope != null) {
                 scope.launch {
-                    runCatching { instance.setFavorite(trackId, nextFav) }
-                        .onFailure(::handleSdkFailure)
+                    try {
+                        instance.setFavorite(trackId, nextFav)
+                        if (pendingFavoriteMutations[trackId]?.token == token) {
+                            pendingFavoriteMutations.remove(trackId)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (session === activeSession && pendingFavoriteMutations[trackId]?.token == token) {
+                            pendingFavoriteMutations.remove(trackId)
+                            remoteFavoriteIds.update { current ->
+                                if (wasRemoteFav) current + trackId else current - trackId
+                            }
+                            if (library != null) {
+                                if (!wasLocalFav) {
+                                    library.removeFavoriteById(trackId)
+                                } else if (trackId !in library.favoriteTrackIds.value) {
+                                    getTrack(trackId)?.let(library::toggleFavorite)
+                                }
+                            }
+                        }
+                        handleSdkFailure(error)
+                    }
                 }
             }
             nextFav
         } else if (library == null) {
             fallback.toggleFavorite(trackId)
         } else {
-            val track = getTrack(trackId) ?: return false
+            val track = getTrack(trackId)
+            if (track == null) {
+                library.removeFavoriteById(trackId)
+                return false
+            }
             library.toggleFavorite(track)
         }
         return added
@@ -463,8 +735,10 @@ internal class AndroidPaintCoreCatalogGateway(
                 trackIds = emptyList(),
                 isUserSaved = true,
             )
+            val cleanId = playlist.id.removePrefix("VL")
             dynamicPlaylists[playlist.id] = playlist
-            remoteOwnedPlaylistIds.update { it + playlist.id.removePrefix("VL") }
+            confirmedSessionPlaylistIds.add(cleanId)
+            remoteOwnedPlaylistIds.update { it + cleanId }
             remoteSavedPlaylists.update { items ->
                 listOf(playlist) + items.filterNot { it.id == playlist.id }
             }
@@ -643,16 +917,39 @@ internal class AndroidPaintCoreCatalogGateway(
         if (sdk == null && !PaintCoreNative.isLoaded) {
             return fallback.loadHomeFeedAsync(chipId, forceRefresh)
         }
+        val cacheKey = "${authenticated}:$chipId"
         if (!forceRefresh) {
-            homeFeedCache[chipId]?.let { return it.copy(tracks = it.tracks.map(::withKnownDuration)) }
+            homeFeedCache[cacheKey]?.let { entry ->
+                val isFresh = android.os.SystemClock.elapsedRealtime() - entry.cachedAtMs < HOME_CACHE_TTL_MS
+                if (isFresh) {
+                    return entry.feed.copy(
+                        tracks = entry.feed.tracks.map(::withKnownDuration),
+                        sections = entry.feed.sections.map { section ->
+                            section.copy(
+                                items = section.items.map { item ->
+                                    when (item) {
+                                        is HomeItemUi.TrackItem -> item.copy(track = withKnownDuration(item.track))
+                                        is HomeItemUi.VideoItem -> item.copy(track = withKnownDuration(item.track))
+                                        else -> item
+                                    }
+                                },
+                            )
+                        },
+                    )
+                }
+            }
         }
         val session = homeRefreshTrigger.value
 
         if (chipId == "mood-all" && sdk != null) {
-            if (authenticated && forceRefresh) refreshRemoteHistory(authoritative = true)
+            if (authenticated && forceRefresh) {
+                refreshRemoteHistory(authoritative = true)
+                refreshRemoteFavorites()
+            }
+            var usedAuthenticated = false
             val homeFeed = if (authenticated) {
                 try {
-                    sdk.authenticatedHomeFeed()
+                    sdk.authenticatedHomeFeed().also { usedAuthenticated = true }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: PaintCoreException) {
@@ -662,16 +959,39 @@ internal class AndroidPaintCoreCatalogGateway(
             } else {
                 sdk.publicHomeFeed()
             }
-            val hits = homeFeed.sections.flatMap { section ->
-                section.items.mapNotNull { mapSdkCatalogItem(it) }
+            val source = if (usedAuthenticated) {
+                HomeFeedSource.OFFICIAL_ACCOUNT
+            } else {
+                HomeFeedSource.OFFICIAL_PUBLIC
             }
+            val preservedSections = homeFeed.sections.mapIndexedNotNull { index, section ->
+                val mappedItems = section.items.mapNotNull { item -> mapSdkHomeItem(item) }
+                if (mappedItems.isEmpty()) return@mapIndexedNotNull null
+                classifyHomeSection(
+                    index = index,
+                    rawTitle = section.title,
+                    items = mappedItems,
+                    source = source,
+                )
+            }
+            val allTracks = preservedSections.flatMap { it.trackItems }.distinctBy { it.id }
+            val allPlaylists = preservedSections.flatMap { section ->
+                section.items.mapNotNull { (it as? HomeItemUi.PlaylistItem)?.playlist }
+            }.distinctBy { it.id }
+            val allAlbums = preservedSections.flatMap { section ->
+                section.items.mapNotNull { (it as? HomeItemUi.AlbumItem)?.album }
+            }.distinctBy { it.id }
             val feed = HomeFeedUi(
-                tracks = hits.filterIsInstance<SearchHitUi.TrackHit>().map { it.track }.distinctBy { it.id },
-                playlists = hits.filterIsInstance<SearchHitUi.PlaylistHit>().map { it.playlist }.distinctBy { it.id },
-                albums = hits.filterIsInstance<SearchHitUi.AlbumHit>().map { it.album }.distinctBy { it.id },
+                tracks = allTracks,
+                playlists = allPlaylists,
+                albums = allAlbums,
+                sections = preservedSections,
+                source = source,
             )
             if (feed.isEmpty) throw IllegalStateException("PaintCore no devolvió contenido de Inicio.")
-            if (session == homeRefreshTrigger.value) homeFeedCache[chipId] = feed
+            if (session == homeRefreshTrigger.value) {
+                homeFeedCache[cacheKey] = CachedHomeEntry(feed, android.os.SystemClock.elapsedRealtime())
+            }
             return feed
         }
 
@@ -716,10 +1036,44 @@ internal class AndroidPaintCoreCatalogGateway(
                 ?.distinctBy { it.id }
                 .orEmpty()
 
+            val moodSections = buildList {
+                if (tracks.isNotEmpty()) {
+                    add(
+                        classifyHomeSection(
+                            index = 0,
+                            rawTitle = "Recomendadas",
+                            items = tracks.map { HomeItemUi.TrackItem(it) },
+                            source = HomeFeedSource.SEARCH_FALLBACK,
+                        ),
+                    )
+                }
+                if (playlists.isNotEmpty()) {
+                    add(
+                        classifyHomeSection(
+                            index = 1,
+                            rawTitle = "Playlists recomendadas",
+                            items = playlists.map { HomeItemUi.PlaylistItem(it) },
+                            source = HomeFeedSource.SEARCH_FALLBACK,
+                        ),
+                    )
+                }
+                if (albums.isNotEmpty()) {
+                    add(
+                        classifyHomeSection(
+                            index = 2,
+                            rawTitle = "Álbumes recomendados",
+                            items = albums.map { HomeItemUi.AlbumItem(it) },
+                            source = HomeFeedSource.SEARCH_FALLBACK,
+                        ),
+                    )
+                }
+            }
             val feed = HomeFeedUi(
                 tracks = tracks,
                 playlists = playlists,
                 albums = albums,
+                sections = moodSections,
+                source = HomeFeedSource.SEARCH_FALLBACK,
             )
 
             if (feed.isEmpty) {
@@ -731,7 +1085,9 @@ internal class AndroidPaintCoreCatalogGateway(
                 )
             }
 
-            if (session == homeRefreshTrigger.value) homeFeedCache[chipId] = feed
+            if (session == homeRefreshTrigger.value) {
+                homeFeedCache[cacheKey] = CachedHomeEntry(feed, android.os.SystemClock.elapsedRealtime())
+            }
             feed
         }
     }
@@ -1107,6 +1463,75 @@ internal class AndroidPaintCoreCatalogGateway(
         )
     }
 
+    private fun mapSdkHomeItem(item: CatalogItem): HomeItemUi? = when (item.type) {
+        CatalogItemType.Track -> {
+            val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.TrackHit
+                ?: return null
+            val track = hit.track
+            val isVideo = item.track?.suggestionDetails?.kind == SuggestedTrackKind.Video ||
+                track.isVideo || track.isWideThumbnail
+            if (isVideo) {
+                HomeItemUi.VideoItem(track = track.copy(isVideo = true), subtitle = track.artistName)
+            } else {
+                HomeItemUi.TrackItem(track = track, subtitle = track.artistName)
+            }
+        }
+        CatalogItemType.Artist -> {
+            val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.ArtistHit
+                ?: return null
+            HomeItemUi.ArtistItem(hit.artist, subtitle = "Artista")
+        }
+        CatalogItemType.Album -> {
+            val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.AlbumHit
+                ?: return null
+            val cleanAlbum = hit.album.copy(subtitle = "Álbum")
+            dynamicAlbums[cleanAlbum.id] = cleanAlbum
+            HomeItemUi.AlbumItem(cleanAlbum, subtitle = cleanAlbum.artistName)
+        }
+        CatalogItemType.Playlist -> {
+            val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.PlaylistHit
+                ?: return null
+            val isMix = isMixTitle(hit.playlist.title) || hit.playlist.id.startsWith("RD")
+            val isRadio = hit.playlist.title.contains("radio", ignoreCase = true)
+            if (isRadio) {
+                HomeItemUi.RadioItem(
+                    id = hit.playlist.id,
+                    title = hit.playlist.title,
+                    subtitle = hit.playlist.author.ifBlank { "Radio" },
+                    playlistId = hit.playlist.id,
+                    palette = hit.playlist.palette,
+                    thumbnailUrl = hit.playlist.thumbnailUrl,
+                )
+            } else {
+                HomeItemUi.PlaylistItem(
+                    playlist = hit.playlist,
+                    subtitle = if (isMix) "Mix personalizado" else hit.playlist.author.ifBlank { "Playlist" },
+                    isMix = isMix,
+                )
+            }
+        }
+        CatalogItemType.PodcastShow -> {
+            val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.PodcastHit
+                ?: return null
+            HomeItemUi.PodcastShowItem(hit.podcast, subtitle = "Podcast")
+        }
+        CatalogItemType.PodcastEpisode -> {
+            val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.EpisodeHit
+                ?: return null
+            HomeItemUi.PodcastEpisodeItem(hit.episode, subtitle = "Episodio")
+        }
+        CatalogItemType.Unknown -> {
+            if (item.title.isBlank()) return null
+            HomeItemUi.UnknownItem(
+                id = item.id.ifBlank { item.title },
+                title = item.title,
+                subtitle = item.author?.takeIf { it.isNotBlank() },
+                palette = paletteFor(item.id.ifBlank { item.title }),
+                thumbnailUrl = bestThumbnailUrl(item.thumbnails),
+            )
+        }
+    }
+
     private fun mapSdkCatalogItem(item: CatalogItem, includeVideos: Boolean = false): SearchHitUi? = when (item.type) {
         CatalogItemType.Track -> {
             val sdkTrack = item.track
@@ -1335,6 +1760,10 @@ internal class AndroidPaintCoreCatalogGateway(
         private const val MAX_PENDING_REMOTE_TRACKS = 15
         private const val PENDING_HISTORY_TTL_MS = 120_000L
         private const val PENDING_AUTH_GRACE_MS = 25_000L
+        private const val HOME_CACHE_TTL_MS = 10 * 60_000L
+        private const val MAX_FAVORITE_PAGES = 50
+        private const val MAX_LIBRARY_PAGES = 25
+        private const val MAX_HISTORY_PAGES = 5
         internal fun bestThumbnailUrl(thumbnails: List<Thumbnail>): String? =
             thumbnails.maxByOrNull { it.width ?: 0 }?.url ?: thumbnails.firstOrNull()?.url
 

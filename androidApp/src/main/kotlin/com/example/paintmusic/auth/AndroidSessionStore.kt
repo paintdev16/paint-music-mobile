@@ -19,6 +19,7 @@ internal data class StoredAuthSession(
     val expiresAtEpochMs: Long,
     val sessionIndex: Int = 0,
     val pageId: String? = null,
+    val avatarUrl: String? = null,
 ) {
     override fun toString(): String =
         "StoredAuthSession(accountId=$accountId, expiresAtEpochMs=$expiresAtEpochMs, sessionIndex=$sessionIndex)"
@@ -40,6 +41,7 @@ internal class AndroidSessionStore(context: Context) {
             .put("sessionIndex", session.sessionIndex)
             .apply {
                 if (!session.pageId.isNullOrBlank()) put("pageId", session.pageId)
+                session.avatarUrl?.let { put("avatarUrl", it) }
             }
             .toString()
             .toByteArray(Charsets.UTF_8)
@@ -100,6 +102,7 @@ internal class AndroidSessionStore(context: Context) {
                 expiresAtEpochMs = expiresAt,
                 sessionIndex = sessionIndex,
                 pageId = pageId,
+                avatarUrl = profilePhotoUrl(json.optString("avatarUrl", "")),
             )
         }.onFailure {
             Log.w(TAG, "Sesión cifrada inválida o clave rotada; limpiando registro")

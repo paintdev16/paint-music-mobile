@@ -9,8 +9,6 @@ import kotlin.random.Random
 
 private const val MixSize = 20
 
-internal data class SongMix(val tracks: List<TrackUi>, val loading: Boolean = false)
-
 private fun TrackUi.artist(): String =
     (primaryArtistName?.takeIf(String::isNotBlank) ?: artistName).trim()
 

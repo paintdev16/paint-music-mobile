@@ -19,6 +19,7 @@ internal class AndroidPaintMusicLibrary(private val preferences: SharedPreferenc
     private val playlists = MutableStateFlow(readList(PLAYLISTS, ::decodePlaylist))
     private val playlistTracks = MutableStateFlow(readList(PLAYLIST_TRACKS, ::decodeTrack))
     private val history = MutableStateFlow(readList(HISTORY, ::decodeTrack))
+    private val historyTimestamps = readLongMap(HISTORY_TIMESTAMPS).toMutableMap()
     private val downloads = MutableStateFlow(readList(DOWNLOADS, ::decodeTrack))
     private val savedDurations = (downloads.value + history.value + playlistTracks.value + favorites.value)
         .filter { it.durationSec > 0 }
@@ -101,6 +102,17 @@ internal class AndroidPaintMusicLibrary(private val preferences: SharedPreferenc
         return added
     }
 
+    /** Elimina un favorito local por ID aunque la pista no esté en caché. */
+    @Synchronized
+    fun removeFavoriteById(id: String): Boolean {
+        val remaining = favorites.value.filterNot { it.id == id }
+        if (remaining.size == favorites.value.size) return false
+        writeList(FAVORITES, remaining.map(::encodeTrack))
+        favorites.value = remaining
+        favoriteIds.value = remaining.map { it.id }.toSet()
+        return true
+    }
+
     @Synchronized
     fun recordSearch(query: String) {
         val cleaned = query.trim().take(MAX_SEARCH_LENGTH)
@@ -149,10 +161,66 @@ internal class AndroidPaintMusicLibrary(private val preferences: SharedPreferenc
 
     @Synchronized
     fun recordPlayback(track: TrackUi) {
-        val next = (listOf(withKnownDuration(track)) + history.value.filterNot { it.id == track.id }).take(MAX_HISTORY)
-        if (next == history.value) return
-        writeList(HISTORY, next.map(::encodeTrack))
+        val nowMs = System.currentTimeMillis()
+        val stored = withKnownDuration(track)
+        val next = (listOf(stored) + history.value.filterNot { it.id == track.id }).take(MAX_HISTORY)
+        historyTimestamps[track.id] = nowMs
+        if (historyTimestamps.size > MAX_HISTORY_TIMESTAMPS) {
+            val oldestKeys = historyTimestamps.entries
+                .sortedBy { it.value }
+                .take(historyTimestamps.size - MAX_HISTORY_TIMESTAMPS)
+                .map { it.key }
+            oldestKeys.forEach(historyTimestamps::remove)
+        }
+        preferences.edit()
+            .putString(HISTORY, JSONArray(next.map(::encodeTrack)).toString())
+            .putString(HISTORY_TIMESTAMPS, JSONObject(historyTimestamps as Map<*, *>).toString())
+            .apply()
         history.value = next
+    }
+
+    /**
+     * Devuelve canciones con fecha real registrada de última escucha igual o mayor a [minAgeDays].
+     * No inventa fechas para elementos heredados sin timestamp.
+     */
+    @Synchronized
+    fun forgottenFavoriteCandidates(
+        nowMs: Long = System.currentTimeMillis(),
+        minAgeDays: Int = 90,
+        excludeIds: Set<String> = emptySet(),
+    ): List<TrackUi> {
+        val cutoffMs = nowMs - minAgeDays.toLong() * 86_400_000L
+        val pool = (favorites.value + history.value).distinctBy { it.id }
+        val eligible = pool
+            .mapNotNull { track ->
+                val playedAt = historyTimestamps[track.id] ?: return@mapNotNull null
+                if (playedAt > cutoffMs || track.id in excludeIds) return@mapNotNull null
+                track to playedAt
+            }
+            .sortedBy { it.second }
+        val seenArtists = mutableSetOf<String>()
+        val varied = mutableListOf<TrackUi>()
+        val remainder = mutableListOf<TrackUi>()
+        eligible.forEach { (track, _) ->
+            val artist = (track.primaryArtistName ?: track.artistName).trim().lowercase()
+            if (artist.isNotEmpty() && seenArtists.add(artist)) varied += track else remainder += track
+        }
+        return (varied + remainder).take(MAX_FORGOTTEN)
+    }
+
+    private fun readLongMap(key: String): Map<String, Long> {
+        val raw = preferences.getString(key, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val id = keys.next()
+                    val ts = obj.optLong(id, 0L)
+                    if (ts > 0L) put(id, ts)
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     private fun updateSearches(next: List<String>) {
@@ -258,10 +326,13 @@ internal class AndroidPaintMusicLibrary(private val preferences: SharedPreferenc
         private const val PLAYLISTS = "playlists"
         private const val PLAYLIST_TRACKS = "playlist_tracks"
         private const val HISTORY = "history"
+        private const val HISTORY_TIMESTAMPS = "history_timestamps"
         private const val DOWNLOADS = "downloads"
         private const val MAX_SEARCH_LENGTH = 250
         private const val MAX_RECENT_SEARCHES = 16
         private const val MAX_HISTORY = 100
+        private const val MAX_HISTORY_TIMESTAMPS = 500
+        private const val MAX_FORGOTTEN = 20
 
         val LocalArtwork = CoverPalette(Color(0xFF294D73), Color(0xFF384F68), Color(0xFF342D58), Color(0xFF8CCBEC))
     }

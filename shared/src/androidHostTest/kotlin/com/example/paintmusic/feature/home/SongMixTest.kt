@@ -6,15 +6,11 @@ import com.example.paintmusic.core.model.HomeFeedUi
 import com.example.paintmusic.core.model.SearchCategory
 import com.example.paintmusic.core.model.SearchHitUi
 import com.example.paintmusic.core.model.TrackUi
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -42,56 +38,34 @@ class SongMixTest {
     }
 
     @Test
-    fun recommendationsLoadAndRotateIndependentlyOfTheSongRadio() = runBlocking {
-        val started = CompletableDeferred<String>()
-        val radio = CompletableDeferred<List<TrackUi>>()
+    fun homeLoadsAndRefreshesWithoutStartingAMixRadio() = runBlocking {
+        val radioRequests = mutableListOf<String>()
         val catalog = object : CatalogGateway by FakeCatalogGateway() {
             override val listeningHistory = MutableStateFlow(listOf(cover))
             override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean) =
                 HomeFeedUi(tracks = recommendations)
             override suspend fun mixRadio(seed: String): List<TrackUi> {
-                started.complete(seed)
-                return radio.await()
+                radioRequests += seed
+                return listOf(related)
             }
         }
-        val state = HomeState("mood-all") {}
-        val job = launch { state.load(catalog) { error(it) } }
-        assertEquals(cover.id, withTimeout(2_000) { started.await() })
-        assertTrue(state.mix?.loading == true)
-        assertEquals(recommendations, (state.status as HomeUiStatus.Loaded).feed.tracks)
-        state.rotateRecommendations(catalog)
-        radio.complete(listOf(related))
-        job.join()
-        val ready = state.mix
-        assertEquals(setOf(cover, related), ready?.tracks?.toSet())
-        assertTrue(ready?.loading == false)
-        state.rotateRecommendations(catalog)
-        assertSame(ready, state.mix)
-        assertEquals(recommendations.toSet(), (state.status as HomeUiStatus.Loaded).feed.tracks.toSet())
-    }
-
-    @Test
-    fun emptyHistoryDoesNotSubstituteFavoritesLibraryOrRecommendations() = runBlocking {
-        val catalog = object : CatalogGateway by FakeCatalogGateway() {
-            override val listeningHistory = MutableStateFlow(emptyList<TrackUi>())
-            override val librarySongs = MutableStateFlow(listOf(cover))
-            override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean) =
-                HomeFeedUi(tracks = recommendations)
-            override suspend fun mixRadio(seed: String) = listOf(related)
+        for (chip in listOf("mood-all", "mood-party")) {
+            val state = HomeState(chip) {}
+            state.load(catalog) { error(it) }
+            state.rotateRecommendations(catalog)
+            state.refresh()
+            state.load(catalog) { error(it) }
+            assertEquals(recommendations.toSet(), state.visibleSections().single().trackItems.toSet())
         }
-        val state = HomeState("mood-all") {}
-        state.load(catalog) { error(it) }
-        assertNull(state.mix)
-        assertEquals(recommendations, (state.status as HomeUiStatus.Loaded).feed.tracks)
+        assertTrue(radioRequests.isEmpty())
     }
 
     @Test
-    fun firstListenCanUnlockARelatedCoverWithoutReloadingRecommendations() = runBlocking {
+    fun listeningHistoryChangesKeepTheCurrentFeed() = runBlocking {
         val catalog = object : CatalogGateway by FakeCatalogGateway() {
             override val listeningHistory = MutableStateFlow(emptyList<TrackUi>())
             override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean) =
                 HomeFeedUi(tracks = recommendations)
-            override suspend fun mixRadio(seed: String) = listOf(cover, related)
         }
         val state = HomeState("mood-all") {}
         state.load(catalog) { error(it) }
@@ -99,10 +73,9 @@ class SongMixTest {
         catalog.listeningHistory.value = listOf(cover)
         state.load(catalog, current = cover) { error(it) }
         assertSame(feed, state.status)
-        assertEquals(listOf(related, cover), state.mix?.tracks)
         catalog.listeningHistory.value = emptyList()
         state.load(catalog) { error(it) }
-        assertNull(state.mix)
+        assertSame(feed, state.status)
     }
 
     @Test
@@ -122,36 +95,10 @@ class SongMixTest {
     }
 
     @Test
-    fun refreshingCanLeadWithANewRelatedSongInsteadOfRepeatingTheOnlyListen() = runBlocking {
-        val catalog = object : CatalogGateway by FakeCatalogGateway() {
-            override val listeningHistory = MutableStateFlow(listOf(cover))
-            override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean) =
-                HomeFeedUi(tracks = recommendations)
-            override suspend fun mixRadio(seed: String) = if (seed == cover.id) listOf(related) else emptyList()
-        }
-        val state = HomeState("mood-all") {}
-        state.load(catalog) { error(it) }
-        val first = state.mix?.tracks?.first()
-        state.refresh()
-        state.load(catalog) { error(it) }
-        assertEquals(setOf(cover, related), setOf(first, state.mix?.tracks?.first()))
-        assertEquals(setOf(cover, related), state.mix?.tracks?.toSet())
-    }
-
-    @Test
-    fun categoryUsesItsOwnCoverAndDoesNotCopyTheOtherItems() = runBlocking {
-        val catalog = object : CatalogGateway by FakeCatalogGateway() {
-            override val listeningHistory = MutableStateFlow(listOf(related))
-            override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean) =
-                HomeFeedUi(tracks = listOf(recommendations.first().copy(thumbnailUrl = null), cover) + recommendations)
-            override suspend fun mixRadio(seed: String): List<TrackUi> {
-                assertEquals(cover.id, seed)
-                return listOf(related)
-            }
-        }
-        val state = HomeState("mood-party") {}
-        state.load(catalog) { error(it) }
-        assertEquals(listOf(cover, related), state.mix?.tracks)
+    fun aNewMixCanLeadWithARelatedSongInsteadOfRepeatingThePreviousCover() {
+        val tracks = listOf(cover, related)
+        val next = tracks.personalMixOrder(history = listOf(cover), current = null, previous = cover)
+        assertEquals(listOf(related, cover), next)
     }
 
     @Test
@@ -169,28 +116,27 @@ class SongMixTest {
         }
         assertEquals(listOf(cover, same), catalog.loadSongMix(cover))
         val unavailable = object : CatalogGateway by catalog {
-            override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean) =
-                HomeFeedUi(tracks = listOf(cover) + recommendations)
             override suspend fun searchCatalogAsync(query: String, category: SearchCategory) =
                 listOf(SearchHitUi.TrackHit(related))
         }
-        val state = HomeState("mood-all") {}
-        state.load(unavailable) { error(it) }
-        assertNull(state.mix)
-        assertTrue(state.status is HomeUiStatus.Loaded)
+        assertTrue(unavailable.loadSongMix(cover).isEmpty())
     }
 
     @Test
-    fun recentSongCanProduceAMixEvenIfTheHomeFeedIsUnavailable() = runBlocking {
+    fun aFailedFeedDoesNotStartAFallbackRadio() = runBlocking {
+        var requested = false
         val catalog = object : CatalogGateway by FakeCatalogGateway() {
             override val listeningHistory = MutableStateFlow(listOf(cover))
             override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean): HomeFeedUi =
                 error("Sin recomendaciones")
-            override suspend fun mixRadio(seed: String) = listOf(related)
+            override suspend fun mixRadio(seed: String): List<TrackUi> {
+                requested = true
+                return listOf(related)
+            }
         }
         val state = HomeState("mood-all") {}
         state.load(catalog) { error(it) }
         assertTrue(state.status is HomeUiStatus.Error)
-        assertEquals(setOf(cover, related), state.mix?.tracks?.toSet())
+        assertFalse(requested)
     }
 }

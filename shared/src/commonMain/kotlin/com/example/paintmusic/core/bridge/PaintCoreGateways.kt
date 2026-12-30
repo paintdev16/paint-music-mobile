@@ -33,14 +33,20 @@ import kotlinx.coroutines.flow.map
 interface CatalogGateway {
     val trackDurations: Map<String, Int> get() = emptyMap()
     val homeRefreshTrigger: StateFlow<Int> get() = DefaultHomeRefreshTrigger
+    val isAuthenticatedCatalog: Boolean get() = false
     val homeChips: List<HomeChipUi>
     val recentSearches: StateFlow<List<String>>
     val favoriteTrackIds: StateFlow<Set<String>>
     val savedPlaylists: StateFlow<List<PlaylistUi>>
     val savedAlbums: StateFlow<List<AlbumUi>> get() = DefaultSavedAlbums
+    val savedArtists: StateFlow<List<ArtistUi>> get() = DefaultSavedArtists
     val librarySongs: StateFlow<List<TrackUi>> get() = DefaultLibrarySongs
     val listeningHistory: StateFlow<List<TrackUi>>? get() = null
+    val librarySyncing: StateFlow<Boolean> get() = DefaultLibrarySyncing
+    val librarySyncError: StateFlow<String?> get() = DefaultLibrarySyncError
     val supportsLocalPlaylistEdits: Boolean get() = false
+
+    fun refreshLibrary(force: Boolean = true) = Unit
     val searchCategories: List<SearchCategory>
         get() = SearchCategory.entries.filterNot {
             it == SearchCategory.VIDEOS || it == SearchCategory.PODCASTS || it == SearchCategory.EPISODES
@@ -64,6 +70,12 @@ interface CatalogGateway {
             playlists = allPlaylists(),
             albums = allAlbums(),
         )
+    /**
+     * Canciones escuchadas hace al menos [minAgeDays] días según fechas reales locales.
+     * Nunca inventa fechas: si no existen registros temporales fiables devuelve lista vacía.
+     */
+    fun forgottenFavoriteTracks(excludeIds: Set<String> = emptySet(), minAgeDays: Int = 90): List<TrackUi> =
+        emptyList()
     fun searchSuggestions(query: String): SearchSuggestionsUi
     fun searchCatalog(query: String, category: SearchCategory): List<SearchHitUi>
     suspend fun searchSuggestionsAsync(query: String): SearchSuggestionsUi = searchSuggestions(query)
@@ -175,7 +187,10 @@ interface PlaybackController {
 
 private val DefaultHomeRefreshTrigger: StateFlow<Int> = MutableStateFlow(0)
 private val DefaultSavedAlbums: StateFlow<List<AlbumUi>> = MutableStateFlow(emptyList())
+private val DefaultSavedArtists: StateFlow<List<ArtistUi>> = MutableStateFlow(emptyList())
 private val DefaultLibrarySongs: StateFlow<List<TrackUi>> = MutableStateFlow(emptyList())
+private val DefaultLibrarySyncing: StateFlow<Boolean> = MutableStateFlow(false)
+private val DefaultLibrarySyncError: StateFlow<String?> = MutableStateFlow(null)
 
 /**
  * Contrato de autenticación de cuenta de YouTube Music alineado con `paint_core::auth`.

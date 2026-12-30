@@ -8,6 +8,10 @@ import androidx.activity.compose.setContent
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.paintmusic.App
 import com.example.paintmusic.awaitNode
+import com.example.paintmusic.core.bridge.AuthController
+import com.example.paintmusic.core.model.AuthStatusUi
+import com.example.paintmusic.core.model.AuthUiState
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -51,12 +55,43 @@ class SearchNavigationTest {
         visible("Para ti")
     }
 
-    private fun withApp(test: () -> Unit) {
+    @Test
+    fun profileIsOnlyAvailableWhileSignedInAndOpensAccountSettings() {
+        val auth = object : AuthController {
+            override val state = MutableStateFlow(AuthUiState(isSupported = true))
+            override fun requestSignIn() {
+                state.value = state.value.copy(status = AuthStatusUi.AUTHENTICATED)
+            }
+            override fun signOut() {
+                state.value = AuthUiState(isSupported = true)
+            }
+            override fun clearError() = Unit
+        }
+        val profile = "Abrir perfil en Ajustes"
+        withApp(auth) {
+            val automation = instrumentation.uiAutomation
+            assertTrue(automation.rootInActiveWindow.findAccessibilityNodeInfosByText(profile).isEmpty())
+            auth.requestSignIn()
+            tap(profile)
+            visible("Salir")
+            tap("Inicio")
+            tap("Buscar música")
+            searchField()
+            tap(profile)
+            tap("Salir")
+            visible("Acceder")
+            tap("Inicio")
+            visible("Para ti")
+            assertTrue(automation.rootInActiveWindow.findAccessibilityNodeInfosByText(profile).isEmpty())
+        }
+    }
+
+    private fun withApp(auth: AuthController? = null, test: () -> Unit) {
         val intent = Intent(instrumentation.targetContext, ComponentActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = instrumentation.startActivitySync(intent) as ComponentActivity
         try {
-            instrumentation.runOnMainSync { activity.setContent { App() } }
+            instrumentation.runOnMainSync { activity.setContent { App(authController = auth) } }
             visible("Para ti")
             test()
         } finally {

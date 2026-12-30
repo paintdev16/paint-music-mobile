@@ -81,7 +81,7 @@ class HomeStateTest {
         state.load(catalog) { error(it) }
         val loaded = state.status as HomeUiStatus.Loaded
         assertEquals(List(25) { "song-$it" }, loaded.feed.tracks.map { it.id })
-        assertTrue(state.mix?.tracks != loaded.feed.tracks.take(20))
+        assertEquals(loaded.feed.tracks, state.visibleSections().single().trackItems)
     }
 
     @Test
@@ -220,7 +220,7 @@ class HomeStateTest {
     private fun HomeState.preview() = (status as HomeUiStatus.Loaded).feed.tracks.take(4)
 
     @Test
-    fun albumOnlyFeedDoesNotOfferAnEmptyMix() = runBlocking {
+    fun albumOnlyFeedStartsWithAlbums() = runBlocking {
         val catalog = object : CatalogGateway by FakeCatalogGateway() {
             override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean) =
                 HomeFeedUi(albums = allAlbums().take(1))
@@ -228,7 +228,7 @@ class HomeStateTest {
         val state = HomeState(catalog.homeChips.first().id) {}
         state.load(catalog) { error(it) }
         val loaded = state.status as HomeUiStatus.Loaded
-        assertTrue(state.mix == null)
+        assertEquals("Álbumes", state.visibleSections().single().title)
         assertEquals(1, loaded.feed.albums.size)
     }
 }

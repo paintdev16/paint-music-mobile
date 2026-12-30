@@ -95,15 +95,21 @@ data class HomeChipUi(
     val id: String,
     val label: String,
     val catalogQuery: String = "top music hits",
+    val params: String? = null,
+    val selected: Boolean = false,
+    val isOfficial: Boolean = false,
 )
 
 data class HomeFeedUi(
     val tracks: List<TrackUi> = emptyList(),
     val playlists: List<PlaylistUi> = emptyList(),
     val albums: List<AlbumUi> = emptyList(),
+    val sections: List<HomeSectionUi> = emptyList(),
+    val source: HomeFeedSource = HomeFeedSource.GENERATED_LOCAL,
+    val hasMore: Boolean = false,
 ) {
     val isEmpty: Boolean
-        get() = tracks.isEmpty() && playlists.isEmpty() && albums.isEmpty()
+        get() = sections.isEmpty() && tracks.isEmpty() && playlists.isEmpty() && albums.isEmpty()
 }
 
 data class PlaybackEntryUi(
@@ -290,6 +296,7 @@ data class AuthUiState(
     val accountLabel: String? = null,
     val errorMessage: String? = null,
     val isSupported: Boolean = false,
+    val avatarUrl: String? = null,
 )
 
 enum class ThemeModeUi(val label: String) {

@@ -31,11 +31,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.lifecycleScope
 import com.example.paintmusic.core.theme.PaintMusicTheme
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.launch
 
 internal sealed interface WebViewLoginResult {
-    data class Captured(val cookieHeader: String) : WebViewLoginResult {
+    data class Captured(val cookieHeader: String, val avatarUrl: String? = null) : WebViewLoginResult {
         override fun toString(): String = "Captured(<redacted>)"
     }
     data object Cancelled : WebViewLoginResult
@@ -188,9 +190,16 @@ class GoogleLoginActivity : ComponentActivity() {
 
         completed = true
         statusText = "Sesión verificada…"
-        cleanupWebView()
-        GoogleLoginBridge.deliver(WebViewLoginResult.Captured(essential))
-        finish()
+        lifecycleScope.launch {
+            var avatarUrl: String? = null
+            try {
+                avatarUrl = webViewRef?.displayedProfilePhoto()
+            } finally {
+                cleanupWebView()
+                GoogleLoginBridge.deliver(WebViewLoginResult.Captured(essential, avatarUrl))
+                finish()
+            }
+        }
     }
 
     private fun cancelAndFinish() {

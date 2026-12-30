@@ -76,7 +76,7 @@ internal class AndroidPaintCoreAuthController(
             if (saved.expiresAtEpochMs <= now) {
                 withContext(Dispatchers.IO) { store.clear() }
                 _state.update {
-                    it.copy(status = AuthStatusUi.EXPIRED, accountLabel = null, errorMessage = null)
+                    it.copy(status = AuthStatusUi.EXPIRED, accountLabel = null, avatarUrl = null, errorMessage = null)
                 }
                 return@launch
             }
@@ -95,6 +95,7 @@ internal class AndroidPaintCoreAuthController(
                         it.copy(
                             status = AuthStatusUi.AUTHENTICATED,
                             accountLabel = "Cuenta de YouTube Music",
+                            avatarUrl = saved.avatarUrl,
                             errorMessage = null,
                         )
                     }
@@ -125,7 +126,7 @@ internal class AndroidPaintCoreAuthController(
             return
         }
         if (_state.value.status == AuthStatusUi.AUTHENTICATING) return
-        _state.update { it.copy(status = AuthStatusUi.AUTHENTICATING, errorMessage = null) }
+        _state.update { it.copy(status = AuthStatusUi.AUTHENTICATING, avatarUrl = null, errorMessage = null) }
         GoogleLoginBridge.register(::handleWebViewResult)
         _launchWebViewEvents.tryEmit(Unit)
     }
@@ -141,11 +142,11 @@ internal class AndroidPaintCoreAuthController(
                     }
                 }
             }
-            is WebViewLoginResult.Captured -> completeSignIn(result.cookieHeader)
+            is WebViewLoginResult.Captured -> completeSignIn(result.cookieHeader, result.avatarUrl)
         }
     }
 
-    private fun completeSignIn(cookieHeader: String) {
+    private fun completeSignIn(cookieHeader: String, avatarUrl: String?) {
         val instance = sdk ?: return
         scope.launch {
             _state.update { it.copy(status = AuthStatusUi.AUTHENTICATING, errorMessage = null) }
@@ -177,6 +178,7 @@ internal class AndroidPaintCoreAuthController(
                             accountId = DEFAULT_ACCOUNT_ID,
                             cookie = cookieHeader,
                             expiresAtEpochMs = expiresAt,
+                            avatarUrl = avatarUrl,
                         ),
                     )
                 }
@@ -185,6 +187,7 @@ internal class AndroidPaintCoreAuthController(
                     it.copy(
                         status = AuthStatusUi.AUTHENTICATED,
                         accountLabel = "Cuenta de YouTube Music",
+                        avatarUrl = avatarUrl,
                         errorMessage = null,
                     )
                 }
@@ -207,6 +210,7 @@ internal class AndroidPaintCoreAuthController(
                     it.copy(
                         status = AuthStatusUi.ANONYMOUS,
                         accountLabel = null,
+                        avatarUrl = null,
                         errorMessage = message,
                     )
                 }
@@ -217,6 +221,7 @@ internal class AndroidPaintCoreAuthController(
                     it.copy(
                         status = AuthStatusUi.ANONYMOUS,
                         accountLabel = null,
+                        avatarUrl = null,
                         errorMessage = "Error al verificar la sesión con YouTube Music.",
                     )
                 }
@@ -234,6 +239,7 @@ internal class AndroidPaintCoreAuthController(
                 it.copy(
                     status = AuthStatusUi.ANONYMOUS,
                     accountLabel = null,
+                    avatarUrl = null,
                     errorMessage = null,
                 )
             }
@@ -259,6 +265,7 @@ internal class AndroidPaintCoreAuthController(
             it.copy(
                 status = if (expired) AuthStatusUi.EXPIRED else AuthStatusUi.ANONYMOUS,
                 accountLabel = null,
+                avatarUrl = null,
                 errorMessage = if (expired) {
                     "Tu sesión de YouTube Music expiró. Inicia sesión nuevamente."
                 } else {
