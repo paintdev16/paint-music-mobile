@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle circular dark glass badge within the 66dp safe zone -->
+    <path
+        android:pathData="M54,23 A31,31 0 1,1 53.99,23 Z"
+        android:fillColor="#141628"
+        android:strokeWidth="1.8">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="23"
+                android:startY="23"
+                android:endX="85"
+                android:endY="85"
+                android:type="linear">
+                <item android:color="#8B5CF6" android:offset="0.0" />
+                <item android:color="#EC4899" android:offset="0.5" />
+                <item android:color="#22D3EE" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Stylized dynamic paint swoosh / soundwave ribbon -->
+    <path
+        android:pathData="M31,61 C36,48 45,45 53,51 C61,57 68,55 77,42"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="31"
+                android:startY="61"
+                android:endX="77"
+                android:endY="42"
+                android:type="linear">
+                <item android:color="#22D3EE" android:offset="0.0" />
+                <item android:color="#8B5CF6" android:offset="0.5" />
+                <item android:color="#EC4899" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Musical eighth-note stem and flag fused with brush aesthetic -->
+    <path
+        android:pathData="M55,34 L55,65 C55,69.5 51,73 46.2,73 C41.8,73 38.5,70.2 38.5,66.4 C38.5,62.4 42.1,59.5 46.8,59.5 C48.4,59.5 49.9,59.9 51,60.5 L51,38.5 L68,34.5 L68,41.5 L55,44.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="38"
+                android:startY="34"
+                android:endX="68"
+                android:endY="73"
+                android:type="linear">
+                <item android:color="#F8FAFC" android:offset="0.0" />
+                <item android:color="#E0E7FF" android:offset="0.6" />
+                <item android:color="#C4B5FD" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Paint droplet accent -->
+    <path
+        android:pathData="M68.5,58 C71.2,58 73.2,60.1 73.2,62.7 C73.2,65.3 71.1,67.4 68.5,67.4 C65.9,67.4 63.8,65.3 63.8,62.7 C63.8,60.1 65.8,58 68.5,58 Z"
+        android:fillColor="#EC4899" />
+
+    <!-- Small cyan spark accent -->
+    <path
+        android:pathData="M37.5,40.5 A2.6,2.6 0 1,1 37.49,40.5 Z"
+        android:fillColor="#22D3EE" />
+</vector>

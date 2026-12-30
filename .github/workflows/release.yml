@@ -1,0 +1,248 @@
+name: Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Incremento automático si no indicas versión'
+        required: false
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: 'Versión exacta opcional (ej. v0.1.0 o v0.2.0)'
+        required: false
+        type: string
+        default: ''
+      prerelease:
+        description: 'Marcar como pre-release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout PaintMusic
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_VERSION}" ]; then
+            tag="${INPUT_VERSION}"
+            if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "Formato de versión inválido: ${tag} (usa vX.Y.Z)" >&2
+              exit 1
+            fi
+          else
+            latest="$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)"
+            if [ -z "${latest}" ]; then
+              tag="v0.1.0"
+            else
+              base="${latest#v}"
+              base="${base%%-*}"
+              IFS='.' read -r major minor patch <<< "${base}"
+              case "${INPUT_BUMP}" in
+                major)
+                  major=$((major + 1))
+                  minor=0
+                  patch=0
+                  ;;
+                minor)
+                  minor=$((minor + 1))
+                  patch=0
+                  ;;
+                patch|*)
+                  patch=$((patch + 1))
+                  ;;
+              esac
+              tag="v${major}.${minor}.${patch}"
+            fi
+          fi
+          version_name="${tag#v}"
+          numeric_base="${version_name%%-*}"
+          IFS='.' read -r maj min pat <<< "${numeric_base}"
+          version_code=$(( maj * 10000 + min * 100 + pat ))
+          if [ "${version_code}" -lt 1 ]; then
+            version_code=1
+          fi
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          echo "version_name=${version_name}" >> "${GITHUB_OUTPUT}"
+          echo "version_code=${version_code}" >> "${GITHUB_OUTPUT}"
+          echo "Versión resuelta: ${tag} (versionName=${version_name}, versionCode=${version_code})"
+
+      - name: Read pinned paint-core ref
+        id: core
+        run: |
+          set -euo pipefail
+          line="$(grep -E '^paint-core[[:space:]]*=' rust-bridge/playback/Cargo.toml)"
+          ref="$(echo "${line}" | sed -nE 's/.*(rev|tag)[[:space:]]*=[[:space:]]*"([^"]+)".*/\2/p')"
+          if [ -z "${ref}" ]; then
+            echo "No se encontró rev/tag de paint-core en rust-bridge/playback/Cargo.toml" >&2
+            exit 1
+          fi
+          echo "ref=${ref}" >> "${GITHUB_OUTPUT}"
+          echo "paint-core ref: ${ref}"
+
+      - name: Checkout paint-core
+        uses: actions/checkout@v4
+        with:
+          repository: paintdev16/paint-core
+          ref: ${{ steps.core.outputs.ref }}
+          path: _paint-core
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 28.2.13676358
+        run: |
+          sdkmanager "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/28.2.13676358" >> "${GITHUB_ENV}"
+
+      - name: Install Rust stable with arm64 Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            _paint-core
+            rust-bridge
+            rust-bridge/playback
+
+      - name: Build native Android libraries (arm64-v8a)
+        run: |
+          set -euo pipefail
+          mkdir -p androidApp/src/main/jniLibs/arm64-v8a
+
+          (
+            cd _paint-core
+            cargo ndk -t arm64-v8a -P 26 -o "${RUNNER_TEMP}/jni_core" build --release --features native-youtube --lib
+          )
+          cp "${RUNNER_TEMP}/jni_core/arm64-v8a/libpaint_core.so" androidApp/src/main/jniLibs/arm64-v8a/libpaint_core.so
+
+          (
+            cd rust-bridge
+            cargo ndk -t arm64-v8a -P 24 -o "${RUNNER_TEMP}/jni_android" build --release --locked --lib
+          )
+          cp "${RUNNER_TEMP}/jni_android/arm64-v8a/libpaint_core_android.so" androidApp/src/main/jniLibs/arm64-v8a/libpaint_core_android.so
+
+      - name: Prepare release signing keystore
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ] && [ -n "${ANDROID_KEY_ALIAS}" ] && [ -n "${ANDROID_KEY_PASSWORD}" ]; then
+            keystore_path="${RUNNER_TEMP}/paintmusic-release.jks"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 -d > "${keystore_path}"
+            echo "ANDROID_KEYSTORE_PATH=${keystore_path}" >> "${GITHUB_ENV}"
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+            echo "Keystore de release preparado."
+          else
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+            echo "::warning::No se configuraron los secrets del keystore; se publicará un APK sin firmar."
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and build release APK
+        env:
+          PAINT_MUSIC_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          PAINT_MUSIC_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :shared:testAndroidHostTest :androidApp:buildPlaybackNative :androidApp:assembleRelease
+
+      - name: Stage APK artifact
+        id: apk
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          set -euo pipefail
+          if [ "${SIGNED}" = "true" ]; then
+            src="androidApp/build/outputs/apk/release/androidApp-release.apk"
+            dest="${RUNNER_TEMP}/PaintMusic-${TAG}.apk"
+          else
+            src="androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk"
+            dest="${RUNNER_TEMP}/PaintMusic-${TAG}-unsigned.apk"
+          fi
+          cp "${src}" "${dest}"
+          echo "path=${dest}" >> "${GITHUB_OUTPUT}"
+          ls -lh "${dest}"
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/paintmusic-release.jks"
+
+      - name: Create and push tag if missing
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git rev-parse "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "El tag ${TAG} ya existe; se publicará el Release sobre él."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${TAG}" -m "PaintMusic ${TAG}"
+            git push origin "refs/tags/${TAG}"
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+        run: |
+          set -euo pipefail
+          args=("${TAG}" "${APK_PATH}" --title "PaintMusic ${TAG}" --generate-notes)
+          if [ "${PRERELEASE}" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          if [ "${SIGNED}" != "true" ]; then
+            args+=(--notes "Aviso: APK generado sin firma (configura los secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS y ANDROID_KEY_PASSWORD para firmar releases instalables como actualización).")
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_PATH}" --clobber
+          else
+            gh release create "${args[@]}"
+          fi

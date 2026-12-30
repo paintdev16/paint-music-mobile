@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="splash_background">#F5F6FB</color>
+    <color name="splash_surface">#FFFFFF</color>
+    <color name="splash_accent_violet">#7C3AED</color>
+    <color name="splash_accent_pink">#DB2777</color>
+    <color name="splash_accent_cyan">#0891B2</color>
+</resources>

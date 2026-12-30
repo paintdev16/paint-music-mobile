@@ -1,0 +1,723 @@
+package com.example.paintmusic.navigation
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.paintmusic.core.bridge.AppSettingsController
+import com.example.paintmusic.core.bridge.AuthController
+import com.example.paintmusic.core.bridge.CatalogGateway
+import com.example.paintmusic.core.bridge.InMemoryAppSettingsController
+import com.example.paintmusic.core.bridge.PlaybackController
+import com.example.paintmusic.core.model.AuthUiState
+import com.example.paintmusic.core.model.TrackUi
+import com.example.paintmusic.core.ui.LocalTrackMenuActions
+import com.example.paintmusic.core.ui.PaintIcons
+import com.example.paintmusic.core.ui.TrackMenuActions
+import com.example.paintmusic.feature.detail.AlbumDetailScreen
+import com.example.paintmusic.feature.detail.ArtistDetailScreen
+import com.example.paintmusic.feature.detail.PlaylistDetailScreen
+import com.example.paintmusic.feature.home.HomeScreen
+import com.example.paintmusic.feature.home.rememberHomeState
+import com.example.paintmusic.feature.library.LibraryScreen
+import com.example.paintmusic.feature.player.AudioSettingsSheet
+import com.example.paintmusic.feature.player.FullPlayerScreen
+import com.example.paintmusic.feature.player.LyricsContent
+import com.example.paintmusic.feature.player.LyricsOverlay
+import com.example.paintmusic.feature.player.MiniPlayerBar
+import com.example.paintmusic.feature.player.PlayerAudioPanel
+import com.example.paintmusic.feature.player.PlayerExpansionState
+import com.example.paintmusic.feature.player.SleepTimerSheet
+import com.example.paintmusic.feature.player.expandPlayerOnSwipe
+import com.example.paintmusic.feature.player.rememberLyricsContent
+import com.example.paintmusic.feature.queue.QueueSheet
+import com.example.paintmusic.feature.search.PaintMusicSearchBar
+import com.example.paintmusic.feature.settings.SettingsScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+enum class MainTab(val label: String) {
+    HOME("Inicio"),
+    LIBRARY("Biblioteca"),
+    SETTINGS("Ajustes"),
+}
+
+sealed interface DetailRoute {
+    data class Artist(val id: String) : DetailRoute
+    data class Album(val id: String) : DetailRoute
+    data class Playlist(val id: String) : DetailRoute
+}
+
+@Composable
+fun PaintMusicShell(
+    catalog: CatalogGateway,
+    playback: PlaybackController,
+    modifier: Modifier = Modifier,
+    authController: AuthController? = null,
+    appSettingsController: AppSettingsController = remember { InMemoryAppSettingsController() },
+    onOpenLocalAudio: (() -> Unit)? = null,
+) {
+    val playbackState by playback.state.collectAsState()
+    val favoriteIds by catalog.favoriteTrackIds.collectAsState()
+    val authState = authController?.state?.collectAsState()?.value ?: AuthUiState()
+    val appSettingsState by appSettingsController.state.collectAsState()
+
+    var activeTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
+    val detailStack = remember { mutableStateListOf<DetailRoute>() }
+    var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+
+    var isFullPlayerOpen by rememberSaveable { mutableStateOf(false) }
+    var isQueueOpen by rememberSaveable { mutableStateOf(false) }
+    var isLyricsOpen by rememberSaveable { mutableStateOf(false) }
+    var lyricsRetry by remember { mutableIntStateOf(0) }
+    val lyrics = rememberLyricsContent(catalog, playbackState, isFullPlayerOpen, lyricsRetry)
+    val missingLyrics = lyrics == LyricsContent.Missing
+    val canToggleLyrics = !missingLyrics && (isLyricsOpen || lyrics != LyricsContent.Loading)
+    LaunchedEffect(missingLyrics) {
+        if (missingLyrics) isLyricsOpen = false
+    }
+    var audioPanel by rememberSaveable { mutableStateOf<PlayerAudioPanel?>(null) }
+    var trackForPlaylist by remember { mutableStateOf<TrackUi?>(null) }
+    var showSaveQueueDialog by remember { mutableStateOf(false) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val expansion = remember { PlayerExpansionState(scope) }
+    val openPlayer = { isFullPlayerOpen = true }
+    val expandGesture = Modifier.expandPlayerOnSwipe(expansion, openPlayer)
+    LaunchedEffect(playbackState.current == null) {
+        if (playbackState.current == null) expansion.reset()
+    }
+
+    fun showToast(
+        message: String,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+    ) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = actionLabel,
+                duration = if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) onAction?.invoke()
+        }
+    }
+
+    fun openSearch() {
+        activeTab = MainTab.HOME
+        detailStack.clear()
+        isSearchOpen = true
+    }
+
+    fun playNext(track: TrackUi) {
+        playback.playNext(track)
+        showToast("\"${track.title}\" se reproducirá a continuación")
+    }
+
+    fun enqueue(track: TrackUi) {
+        playback.enqueue(track)
+        showToast("\"${track.title}\" añadida a la cola")
+    }
+
+    val homeState = rememberHomeState(catalog, playbackState.current?.track, ::showToast)
+    val homeScrollState = rememberSaveableStateHolder()
+    val trackMenuActions = remember(favoriteIds, catalog) {
+        TrackMenuActions(
+            favoriteIds = favoriteIds,
+            onToggleFavorite = { track ->
+                val added = catalog.toggleFavorite(track.id)
+                showToast(if (added) "Añadida a favoritos" else "Quitada de favoritos")
+            },
+            onAddToPlaylist = if (catalog.supportsLocalPlaylistEdits) {
+                { track -> trackForPlaylist = track }
+            } else {
+                null
+            },
+        )
+    }
+
+    if (isFullPlayerOpen && playbackState.current != null && playbackState.audioSettings.supportsVolumeControl) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(playback, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // Las teclas y los auriculares pueden cambiar la salida incluso con la música en pausa.
+                while (isActive) {
+                    playback.refreshVolume()
+                    delay(1_000L)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(playbackState.isPlaying) {
+        while (playbackState.isPlaying) {
+            delay(1000L)
+            playback.tickOneSecond()
+        }
+    }
+
+    LaunchedEffect(playback) {
+        playback.errors.collect { message ->
+            val canSkip = message.contains("lenta", ignoreCase = true) ||
+                message.contains("interrumpió", ignoreCase = true) ||
+                message.contains("siguiente", ignoreCase = true)
+            if (canSkip) {
+                showToast(message, actionLabel = "Siguiente", onAction = { playback.skipNext() })
+            } else {
+                showToast(message)
+            }
+        }
+    }
+    LaunchedEffect(appSettingsController) {
+        appSettingsController.downloadMessages.collect { showToast(it) }
+    }
+
+    LaunchedEffect(authState.errorMessage) {
+        val message = authState.errorMessage ?: return@LaunchedEffect
+        showToast(message)
+        authController?.clearError()
+    }
+
+    CompositionLocalProvider(LocalTrackMenuActions provides trackMenuActions) {
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                // La columna permanece fija aunque el minirreproductor suba con el dedo.
+                Column(Modifier.onGloballyPositioned { expansion.travelPx = it.positionInRoot().y }) {
+                    if (playbackState.current != null) {
+                        MiniPlayerBar(
+                            playbackState = playbackState,
+                            modifier = Modifier.graphicsLayer { translationY = expansion.miniOffsetPx }
+                                .then(expandGesture),
+                            onOpenFullPlayer = { expansion.open(openPlayer) },
+                            onTogglePlayPause = { playback.togglePlayPause() },
+                            onSkipNext = { playback.skipNext() },
+                            onSkipPrevious = { playback.skipPrevious() },
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                    )
+                    CompactBottomBar(
+                        activeTab = activeTab,
+                        showSelected = detailStack.isEmpty() && !isSearchOpen,
+                        onSelectTab = { tab ->
+                            if (tab == MainTab.HOME && activeTab != MainTab.HOME) {
+                                scope.launch { homeState.rotateRecommendations(catalog) }
+                            }
+                            isSearchOpen = false
+                            activeTab = tab
+                            detailStack.clear()
+                        },
+                    )
+                }
+            },
+        ) { innerPadding ->
+            val listBottomPadding = innerPadding.calculateBottomPadding() + 16.dp
+            val activeDetail = detailStack.lastOrNull()
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = innerPadding.calculateTopPadding()),
+            ) {
+                if (activeDetail != null) {
+                    when (activeDetail) {
+                        is DetailRoute.Album -> AlbumDetailScreen(
+                            albumId = activeDetail.id,
+                            catalog = catalog,
+                            playbackState = playbackState,
+                            bottomContentPadding = listBottomPadding,
+                            onBack = { detailStack.removeAt(detailStack.lastIndex) },
+                            onPlayTracks = { tracks, startIndex, shuffle ->
+                                playback.playTracks(tracks, startIndex, shuffle)
+                            },
+                            onPlayNext = ::playNext,
+                            onEnqueue = ::enqueue,
+                            onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
+                        )
+
+                        is DetailRoute.Playlist -> PlaylistDetailScreen(
+                            playlistId = activeDetail.id,
+                            catalog = catalog,
+                            playbackState = playbackState,
+                            bottomContentPadding = listBottomPadding,
+                            onBack = { detailStack.removeAt(detailStack.lastIndex) },
+                            onPlayTracks = { tracks, startIndex, shuffle ->
+                                playback.playTracks(tracks, startIndex, shuffle)
+                            },
+                            onEnqueueAll = { tracks ->
+                                playback.enqueueAll(tracks)
+                                showToast("${tracks.size} canciones añadidas a la cola")
+                            },
+                            onPlayNext = ::playNext,
+                            onEnqueue = ::enqueue,
+                            onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
+                            onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
+                        )
+
+                        is DetailRoute.Artist -> ArtistDetailScreen(
+                            artistId = activeDetail.id,
+                            catalog = catalog,
+                            playbackState = playbackState,
+                            bottomContentPadding = listBottomPadding,
+                            onBack = { detailStack.removeAt(detailStack.lastIndex) },
+                            onPlayTracks = { tracks, startIndex, shuffle ->
+                                playback.playTracks(tracks, startIndex, shuffle)
+                            },
+                            onPlayNext = ::playNext,
+                            onEnqueue = ::enqueue,
+                            onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
+                        )
+                    }
+                } else if (isSearchOpen) {
+                    PaintMusicSearchBar(
+                        catalog = catalog,
+                        playbackState = playbackState,
+                        bottomContentPadding = listBottomPadding,
+                        isInteractive = !isFullPlayerOpen && !isQueueOpen && audioPanel == null,
+                        onPlayTrack = { playback.playTrack(it) },
+                        onPlayNext = ::playNext,
+                        onEnqueue = ::enqueue,
+                        onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
+                        onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
+                        onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
+                        onClose = { isSearchOpen = false },
+                    )
+                } else {
+                    when (activeTab) {
+                        MainTab.HOME -> homeScrollState.SaveableStateProvider("home") {
+                            HomeScreen(
+                                state = homeState,
+                                catalog = catalog,
+                                playbackState = playbackState,
+                                bottomContentPadding = listBottomPadding,
+                                onSearch = ::openSearch,
+                                onPlayTrack = { playback.playTrack(it) },
+                                onPlayMix = { tracks, shuffle ->
+                                    playback.playTracks(tracks, 0, shuffle)
+                                },
+                                onPlayNext = ::playNext,
+                                onEnqueue = ::enqueue,
+                                onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
+                                onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
+                                onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
+                            )
+                        }
+
+                        MainTab.LIBRARY -> LibraryScreen(
+                            onPlayDownloads = { tracks, index -> playback.playTracks(tracks, index) },
+                            onPlayTracks = { tracks, index -> playback.playTracks(tracks, index) },
+                            catalog = catalog,
+                            playbackState = playbackState,
+                            bottomContentPadding = listBottomPadding,
+                            onPlayTrack = { playback.playTrack(it) },
+                            onPlayNext = ::playNext,
+                            onEnqueue = ::enqueue,
+                            onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
+                            onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
+                            onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
+                            onPlaylistCreated = { name -> showToast("Playlist \"$name\" creada") },
+                            authState = authState,
+                            offlineState = appSettingsState.offline,
+                            onSignIn = { authController?.requestSignIn() },
+                            onSignOut = {
+                                authController?.signOut()
+                                showToast("Sesión cerrada")
+                            },
+                            onOpenLocalAudio = onOpenLocalAudio,
+                        )
+
+                        MainTab.SETTINGS -> SettingsScreen(
+                            catalog = catalog,
+                            playbackState = playbackState,
+                            authState = authState,
+                            appSettings = appSettingsState,
+                            bottomContentPadding = listBottomPadding,
+                            onSignIn = if (authController != null) {
+                                { authController.requestSignIn() }
+                            } else {
+                                null
+                            },
+                            onSignOut = if (authController != null) {
+                                {
+                                    authController.signOut()
+                                    showToast("Sesión cerrada")
+                                }
+                            } else {
+                                null
+                            },
+                            onSelectThemeMode = appSettingsController::setThemeMode,
+                            onToggleOfflineMode = { enabled ->
+                                appSettingsController.setOfflineMode(enabled)
+                                showToast(
+                                    if (enabled) "Activando modo sin conexión…" else "Volviendo a modo en línea…",
+                                )
+                            },
+                            onClearOfflineCache = appSettingsController::clearOfflineCache,
+                            onRefreshStorage = appSettingsController::refreshStorage,
+                            onToggleUserSourcesEnabled = appSettingsController::setUserSourcesEnabled,
+                            onAddUserSource = appSettingsController::addUserSource,
+                            onToggleUserSource = appSettingsController::setUserSourceEnabled,
+                            onRemoveUserSource = appSettingsController::removeUserSource,
+                            onClearUserSourceError = appSettingsController::clearUserSourceError,
+                            onToggleSponsorBlock = appSettingsController::setSponsorBlockEnabled,
+                            onOpenSearch = ::openSearch,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Full-Screen Expandable Player Overlay
+        AnimatedVisibility(
+            visible = (isFullPlayerOpen || expansion.showPreview) && playbackState.current != null,
+            modifier = Modifier.graphicsLayer {
+                translationY = expansion.panelOffsetPx
+                alpha = expansion.panelAlpha
+            },
+            enter = if (expansion.manualTransition) EnterTransition.None else slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = tween(320, easing = FastOutSlowInEasing),
+            ) + fadeIn(tween(220)),
+            exit = if (expansion.manualTransition) ExitTransition.None else slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(280, easing = FastOutSlowInEasing),
+            ) + fadeOut(tween(200)),
+        ) {
+            val currentTrack = playbackState.current?.track
+            val isFavorite = currentTrack != null && currentTrack.id in favoriteIds
+            val entryId = playbackState.current?.entryId
+            val waveform = remember(playback, entryId) { entryId?.let(playback::observeWaveform) }
+
+            FullPlayerScreen(
+                playbackState = playbackState,
+                isExpanded = isFullPlayerOpen,
+                waveform = waveform,
+                isFavorite = isFavorite,
+                onCollapse = {
+                    isLyricsOpen = false
+                    isFullPlayerOpen = false
+                },
+                onToggleFavorite = {
+                    if (currentTrack != null) {
+                        val added = catalog.toggleFavorite(currentTrack.id)
+                        showToast(if (added) "Añadida a favoritos" else "Quitada de favoritos")
+                    }
+                },
+                onSeekTo = { playback.seekTo(it) },
+                onToggleShuffle = { playback.toggleShuffle() },
+                onSkipPrevious = { playback.skipPrevious() },
+                onTogglePlayPause = { playback.togglePlayPause() },
+                onSkipNext = { playback.skipNext() },
+                onCycleRepeat = { playback.cycleRepeatMode() },
+                onOpenQueue = { isQueueOpen = true },
+                onToggleLyrics = if (canToggleLyrics) {
+                    { isLyricsOpen = !isLyricsOpen }
+                } else {
+                    null
+                },
+                showLyrics = isLyricsOpen && !missingLyrics,
+                lyricsOverlay = { LyricsOverlay(lyrics, playback, playbackState, onRetry = { lyricsRetry++ }, catalog = catalog) },
+                onShowVolume = playback::showVolumePanel,
+                onOpenAudioPanel = { audioPanel = it },
+                onAddToPlaylist = if (catalog.supportsLocalPlaylistEdits && currentTrack != null) {
+                    { trackForPlaylist = currentTrack }
+                } else {
+                    null
+                },
+                onOpenArtist = { artistId ->
+                    isLyricsOpen = false
+                    isFullPlayerOpen = false
+                    isSearchOpen = false
+                    detailStack.add(DetailRoute.Artist(artistId))
+                },
+            )
+            // Permite retomar el arrastre sobre la vista previa sin accionar sus controles.
+            if (expansion.showPreview) Box(Modifier.fillMaxSize().then(expandGesture))
+        }
+
+        // Queue Bottom Sheet
+        if (isQueueOpen) {
+            QueueSheet(
+                playbackState = playbackState,
+                onDismiss = { isQueueOpen = false },
+                onToggleAutoplay = { playback.setAutoplay(it) },
+                onPlayEntry = { playback.playQueueEntry(it) },
+                onMoveEntry = { entryId, moveUp -> playback.moveQueueItem(entryId, moveUp) },
+                onRemoveEntry = { playback.removeFromQueue(it) },
+                onSelectRadioMix = playback::setRadioMix,
+                onClearQueue = {
+                    val entries = playbackState.upNext
+                    entries.forEach { playback.removeFromQueue(it.entryId) }
+                    if (entries.isNotEmpty()) showToast("Cola limpiada")
+                },
+                onSaveQueueAsPlaylist = if (catalog.supportsLocalPlaylistEdits) {
+                    { showSaveQueueDialog = true }
+                } else {
+                    null
+                },
+            )
+        }
+
+        when (audioPanel) {
+            PlayerAudioPanel.SLEEP_TIMER -> SleepTimerSheet(
+                timer = playbackState.audioSettings.sleepTimer,
+                onSet = playback::setSleepTimer,
+                onDismiss = { audioPanel = null },
+            )
+            PlayerAudioPanel.SETTINGS -> AudioSettingsSheet(
+                settings = playbackState.audioSettings,
+                onDismiss = { audioPanel = null },
+                onSetEqualizerPreset = playback::setEqualizerPreset,
+                onSetSpeed = { playback.setPlaybackSpeed(it) },
+                onSetPreservePitch = { playback.setPreservePitch(it) },
+                onSetNormalization = { playback.setNormalization(it) },
+                supportsPlaybackSpeed = playbackState.supportsPlaybackSpeed,
+                onSetCrossfade = playback::setCrossfadeMillis,
+                onSetPitchSemitones = playback::setPitchSemitones,
+                onStop = if (playbackState.current == null) null else ({
+                    playback.stop()
+                    audioPanel = null
+                    isFullPlayerOpen = false
+                    isLyricsOpen = false
+                }),
+            )
+            null -> Unit
+        }
+
+        trackForPlaylist?.let { track ->
+            val playlists by catalog.savedPlaylists.collectAsState()
+            AlertDialog(
+                onDismissRequest = { trackForPlaylist = null },
+                title = { Text("Guardar en playlist") },
+                text = {
+                    if (playlists.isEmpty()) {
+                        Text("Crea una playlist en la biblioteca para guardar esta pista.")
+                    } else {
+                        LazyColumn {
+                            items(playlists, key = { it.id }) { playlist ->
+                                val alreadySaved = track.id in playlist.trackIds
+                                TextButton(
+                                    enabled = !alreadySaved,
+                                    onClick = {
+                                        if (catalog.appendToPlaylist(playlist.id, track)) {
+                                            showToast("Pista guardada en \"${playlist.title}\"")
+                                        }
+                                        trackForPlaylist = null
+                                    },
+                                ) { Text(playlist.title) }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { trackForPlaylist = null }) { Text("Cerrar") }
+                },
+            )
+        }
+
+        if (showSaveQueueDialog) {
+            var playlistName by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showSaveQueueDialog = false },
+                title = { Text("Guardar cola como playlist") },
+                text = {
+                    OutlinedTextField(
+                        value = playlistName,
+                        onValueChange = { playlistName = it },
+                        label = { Text("Nombre de la playlist") },
+                        placeholder = { Text("Cola guardada") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val title = playlistName.trim().ifBlank { "Cola guardada" }
+                            val tracks = (listOfNotNull(playbackState.current?.track) +
+                                playbackState.upNext.map { it.track }).distinctBy { it.id }
+                            if (tracks.isNotEmpty()) {
+                                val created = catalog.createPlaylist(title, "Guardada desde la cola")
+                                tracks.forEach { catalog.appendToPlaylist(created.id, it) }
+                                showToast("Playlist \"$title\" creada (${tracks.size} canciones)")
+                            }
+                            showSaveQueueDialog = false
+                        },
+                    ) { Text("Guardar") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSaveQueueDialog = false }) { Text("Cancelar") }
+                },
+            )
+        }
+
+        val snackbarTop = isFullPlayerOpen && playbackState.current != null
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = if (snackbarTop) {
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (playbackState.current != null) 134.dp else 66.dp)
+            },
+        )
+    }
+    }
+}
+
+@Composable
+private fun CompactBottomBar(
+    activeTab: MainTab,
+    showSelected: Boolean,
+    onSelectTab: (MainTab) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isLight = colors.background.luminance() > 0.5f
+    val unselectedColor = if (isLight) {
+        colors.onSurfaceVariant
+    } else {
+        colors.onSurfaceVariant.copy(alpha = 0.82f)
+    }
+    Surface(
+        color = colors.background,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(58.dp)
+                .selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MainTab.entries.forEach { tab ->
+                val selected = activeTab == tab && showSelected
+                val icon: ImageVector = when (tab) {
+                    MainTab.HOME -> PaintIcons.Home
+                    MainTab.LIBRARY -> PaintIcons.Library
+                    MainTab.SETTINGS -> PaintIcons.Settings
+                }
+                val tint = if (selected) colors.onBackground else unselectedColor
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelectTab(tab) },
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(width = 48.dp, height = 26.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) colors.surfaceContainerHighest else Color.Transparent),
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
