@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +62,7 @@ fun ArtworkCover(
     modifier: Modifier = Modifier,
     thumbnailUrl: String? = null,
     size: Dp = 56.dp,
+    targetSizePx: Int = 0,
     shape: Shape = MaterialTheme.shapes.medium,
     showMonogram: Boolean = true,
     softFocus: Boolean = false,
@@ -68,60 +70,88 @@ fun ArtworkCover(
     onArtworkColor: ((Color) -> Unit)? = null,
     onArtworkAspectRatio: ((Float) -> Unit)? = null,
 ) {
+    val density = LocalDensity.current
+    val resolvedTargetSizePx = remember(size, targetSizePx, density.density) {
+        when {
+            targetSizePx > 0 -> targetSizePx
+            size != Dp.Unspecified -> with(density) { size.roundToPx() }.coerceAtLeast(0)
+            else -> 0
+        }
+    }
+    var loadFailed by remember(thumbnailUrl) { mutableStateOf(false) }
+    val hasRemoteUrl = !thumbnailUrl.isNullOrBlank()
+    val showProceduralFallback = !hasRemoteUrl || loadFailed
+    val boxModifier = if (size == Dp.Unspecified) modifier else modifier.size(size)
+    val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHigh
+
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(size)
+        modifier = boxModifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(palette.start, palette.middle, palette.end),
-                ),
-            ),
+            .let { clipped ->
+                if (showProceduralFallback) {
+                    clipped.background(
+                        Brush.linearGradient(
+                            colors = listOf(palette.start, palette.middle, palette.end),
+                        ),
+                    )
+                } else {
+                    clipped.background(placeholderColor)
+                }
+            },
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width
-            val h = this.size.height
-            drawCircle(
-                color = palette.accent.copy(alpha = 0.28f),
-                radius = w * 0.42f,
-                center = Offset(w * 0.82f, h * 0.18f),
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.16f),
-                radius = w * 0.34f,
-                center = Offset(w * 0.18f, h * 0.84f),
-                style = Stroke(width = (w * 0.045f).coerceAtLeast(1.5f)),
-            )
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.14f),
-                radius = w * 0.18f,
-                center = Offset(w * 0.5f, h * 0.5f),
-            )
-        }
-
-        if (showMonogram) {
-            val monogram = remember(title) {
-                title.trim().split(" ").filter { it.isNotEmpty() }.take(2)
-                    .joinToString("") { it.first().uppercase() }
-                    .ifEmpty { "PM" }
+        if (showProceduralFallback) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = this.size.width
+                val h = this.size.height
+                drawCircle(
+                    color = palette.accent.copy(alpha = 0.28f),
+                    radius = w * 0.42f,
+                    center = Offset(w * 0.82f, h * 0.18f),
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.16f),
+                    radius = w * 0.34f,
+                    center = Offset(w * 0.18f, h * 0.84f),
+                    style = Stroke(width = (w * 0.045f).coerceAtLeast(1.5f)),
+                )
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.14f),
+                    radius = w * 0.18f,
+                    center = Offset(w * 0.5f, h * 0.5f),
+                )
             }
-            Text(
-                text = monogram,
-                color = Color.White.copy(alpha = 0.94f),
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = (size.value * 0.24f).coerceIn(11f, 36f).sp,
-                letterSpacing = (-0.5).sp,
-            )
+
+            if (showMonogram) {
+                val monogram = remember(title) {
+                    title.trim().split(" ").filter { it.isNotEmpty() }.take(2)
+                        .joinToString("") { it.first().uppercase() }
+                        .ifEmpty { "PM" }
+                }
+                val monogramSp = if (size != Dp.Unspecified) {
+                    (size.value * 0.24f).coerceIn(11f, 36f).sp
+                } else {
+                    24.sp
+                }
+                Text(
+                    text = monogram,
+                    color = Color.White.copy(alpha = 0.94f),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = monogramSp,
+                    letterSpacing = (-0.5).sp,
+                )
+            }
         }
 
-        if (!thumbnailUrl.isNullOrBlank()) {
+        if (hasRemoteUrl) {
             RemoteArtworkImage(
                 url = thumbnailUrl,
                 contentDescription = title,
                 modifier = Modifier.fillMaxSize(),
                 softFocus = softFocus,
                 fitContent = fitContent,
+                targetSizePx = resolvedTargetSizePx,
+                onFailed = { loadFailed = true },
                 onArtworkColor = onArtworkColor,
                 onArtworkAspectRatio = onArtworkAspectRatio,
             )
@@ -240,6 +270,7 @@ fun TrackRowItem(
     modifier: Modifier = Modifier,
     indexNumber: Int? = null,
     isLoading: Boolean = false,
+    titleMaxLines: Int = 1,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -278,7 +309,7 @@ fun TrackRowItem(
                     text = track.title,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                     color = if (isCurrent) colors.primary else colors.onSurface,
-                    maxLines = 1,
+                    maxLines = titleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )

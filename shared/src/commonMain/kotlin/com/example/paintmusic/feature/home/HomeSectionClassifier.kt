@@ -161,7 +161,7 @@ fun classifyHomeSection(
     }
 
     val previewLimit = when (layout) {
-        HomeSectionLayout.VERTICAL_LIST, HomeSectionLayout.GENERIC_LIST -> 4
+        HomeSectionLayout.VERTICAL_LIST, HomeSectionLayout.GENERIC_LIST -> HomeListPreviewSize
         HomeSectionLayout.HORIZONTAL_GRID -> rowsPerColumn * 2
         else -> 6
     }
@@ -180,6 +180,24 @@ fun classifyHomeSection(
         canSeeAll = items.size > previewLimit,
         pinned = type == HomeSectionType.QUICK_PICKS,
     )
+}
+
+internal const val HomeListPreviewSize = 4
+
+// El servidor puede cambiar la presentación después de clasificar la sección.
+// Decide qué se puede mostrar solo cuando conocemos los elementos definitivos.
+internal fun HomeSectionUi.forDisplay(): HomeSectionUi? {
+    if (items.isEmpty()) return null
+    val compatible = when (layout) {
+        HomeSectionLayout.HORIZONTAL_GRID -> items.all { it is HomeItemUi.TrackItem || it is HomeItemUi.VideoItem }
+        HomeSectionLayout.ARTIST_CAROUSEL -> items.all { it is HomeItemUi.ArtistItem }
+        HomeSectionLayout.FEATURED_CARD -> items.size == 1
+        else -> true
+    }
+    val resolved = if (compatible) layout else HomeSectionLayout.HORIZONTAL_CAROUSEL
+    val listPreview = resolved == HomeSectionLayout.VERTICAL_LIST || resolved == HomeSectionLayout.GENERIC_LIST
+    val seeAll = if (listPreview) items.size > HomeListPreviewSize else canSeeAll && items.size > 1
+    return if (resolved == layout && seeAll == canSeeAll) this else copy(layout = resolved, canSeeAll = seeAll)
 }
 
 private fun defaultTitleFor(items: List<HomeItemUi>): String = when {
@@ -225,7 +243,7 @@ internal fun composeHomeSections(
                 items = cleaned.map { HomeItemUi.TrackItem(it) },
                 source = HomeFeedSource.GENERATED_LOCAL,
                 canPlayAll = cleaned.size >= 2,
-                canSeeAll = cleaned.size > 4,
+                canSeeAll = cleaned.size > HomeListPreviewSize,
             )
         }
     }

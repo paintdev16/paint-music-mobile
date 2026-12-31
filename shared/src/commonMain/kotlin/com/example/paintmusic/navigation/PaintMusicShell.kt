@@ -76,7 +76,6 @@ import com.example.paintmusic.core.bridge.PlaybackController
 import com.example.paintmusic.core.model.AppUpdateStatusUi
 import com.example.paintmusic.core.model.AuthStatusUi
 import com.example.paintmusic.core.model.AuthUiState
-import com.example.paintmusic.core.model.HomeItemUi
 import com.example.paintmusic.core.model.HomeSectionUi
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.ui.LocalTrackMenuActions
@@ -85,6 +84,8 @@ import com.example.paintmusic.core.ui.TrackMenuActions
 import com.example.paintmusic.feature.detail.AlbumDetailScreen
 import com.example.paintmusic.feature.detail.ArtistDetailScreen
 import com.example.paintmusic.feature.detail.PlaylistDetailScreen
+import com.example.paintmusic.feature.home.HomeActions
+import com.example.paintmusic.feature.home.HomePlayback
 import com.example.paintmusic.feature.home.HomeScreen
 import com.example.paintmusic.feature.home.HomeSectionDetailScreen
 import com.example.paintmusic.feature.home.rememberHomeState
@@ -188,15 +189,19 @@ fun PaintMusicShell(
         isSearchOpen = true
     }
 
-    val profileButton: (@Composable () -> Unit)? = if (authState.status == AuthStatusUi.AUTHENTICATED) {
-        {
-            SearchProfileButton(avatarUrl = authState.avatarUrl) {
-                isSearchOpen = false
-                detailStack.clear()
-                activeTab = MainTab.SETTINGS
+    val profileButton: (@Composable () -> Unit)? = remember(authState.status, authState.avatarUrl) {
+        if (authState.status == AuthStatusUi.AUTHENTICATED) {
+            {
+                SearchProfileButton(avatarUrl = authState.avatarUrl) {
+                    isSearchOpen = false
+                    detailStack.clear()
+                    activeTab = MainTab.SETTINGS
+                }
             }
+        } else {
+            null
         }
-    } else null
+    }
 
     fun playNext(track: TrackUi) {
         playback.playNext(track)
@@ -210,6 +215,29 @@ fun PaintMusicShell(
 
     val homeState = rememberHomeState(catalog, playbackState.current?.track, ::showToast)
     val homeScrollState = rememberSaveableStateHolder()
+    val currentTrackId = playbackState.current?.track?.id
+    val homePlayback = remember(currentTrackId, playbackState.isPlaying, playbackState.isLoading) {
+        HomePlayback(currentTrackId, playbackState.isPlaying, playbackState.isLoading)
+    }
+    val homeActions = remember(playback) {
+        HomeActions(
+            play = { playback.playTrack(it) },
+            playNext = ::playNext,
+            enqueue = ::enqueue,
+            openAlbum = { detailStack.add(DetailRoute.Album(it)) },
+            openPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
+            openArtist = { detailStack.add(DetailRoute.Artist(it)) },
+            startRadio = { radio ->
+                when {
+                    radio.seedTrack != null -> playback.playTrack(radio.seedTrack)
+                    !radio.playlistId.isNullOrBlank() -> detailStack.add(DetailRoute.Playlist(radio.playlistId))
+                    else -> showToast("Esta radio no está disponible aún")
+                }
+            },
+            openUnknown = { title -> showToast("\"$title\" aún no tiene vista dedicada") },
+            openPodcast = { showToast("Pódcasts proximamente") },
+        )
+    }
     val trackMenuActions = remember(favoriteIds, catalog) {
         TrackMenuActions(
             favoriteIds = favoriteIds,
@@ -380,28 +408,11 @@ fun PaintMusicShell(
 
                         is DetailRoute.HomeSection -> HomeSectionDetailScreen(
                             section = activeDetail.section,
-                            currentTrackId = playbackState.current?.track?.id,
-                            isPlaying = playbackState.isPlaying,
-                            isLoading = playbackState.isLoading,
+                            playback = homePlayback,
+                            actions = homeActions,
                             bottomContentPadding = listBottomPadding,
                             onBack = { detailStack.removeAt(detailStack.lastIndex) },
-                            onPlayTrack = { playback.playTrack(it) },
-                            onPlayTracks = { tracks, startIndex, shuffle ->
-                                playback.playTracks(tracks, startIndex, shuffle)
-                            },
-                            onPlayNext = ::playNext,
-                            onEnqueue = ::enqueue,
-                            onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
-                            onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
-                            onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
-                            onStartRadio = { radio ->
-                                when {
-                                    radio.seedTrack != null -> playback.playTrack(radio.seedTrack)
-                                    !radio.playlistId.isNullOrBlank() ->
-                                        detailStack.add(DetailRoute.Playlist(radio.playlistId))
-                                    else -> showToast("Esta radio no está disponible aún")
-                                }
-                            },
+                            onPlayTracks = { tracks, shuffle -> playback.playTracks(tracks, 0, shuffle) },
                         )
                     }
                 } else if (isSearchOpen) {
@@ -426,34 +437,12 @@ fun PaintMusicShell(
                                 state = homeState,
                                 profileButton = profileButton,
                                 catalog = catalog,
-                                currentTrackId = playbackState.current?.track?.id,
-                                isPlaying = playbackState.isPlaying,
-                                isLoading = playbackState.isLoading,
-                                bottomContentPadding = listBottomPadding,
+                                playback = homePlayback,
+                                actions = homeActions,
+                                bottomContentPadding = innerPadding.calculateBottomPadding(),
                                 onSearch = ::openSearch,
-                                onPlayTrack = { playback.playTrack(it) },
-                                onPlayMix = { tracks, shuffle ->
-                                    playback.playTracks(tracks, 0, shuffle)
-                                },
-                                onPlayNext = ::playNext,
-                                onEnqueue = ::enqueue,
-                                onOpenAlbum = { detailStack.add(DetailRoute.Album(it)) },
-                                onOpenPlaylist = { detailStack.add(DetailRoute.Playlist(it)) },
-                                onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
-                                onOpenSection = { section ->
-                                    detailStack.add(DetailRoute.HomeSection(section))
-                                },
-                                onStartRadio = { radio ->
-                                    when {
-                                        radio.seedTrack != null -> playback.playTrack(radio.seedTrack)
-                                        !radio.playlistId.isNullOrBlank() ->
-                                            detailStack.add(DetailRoute.Playlist(radio.playlistId))
-                                        else -> showToast("Esta radio no está disponible aún")
-                                    }
-                                },
-                                onOpenUnknown = { title ->
-                                    showToast("\"$title\" aún no tiene vista dedicada")
-                                },
+                                onPlayAll = { playback.playTracks(it, 0, false) },
+                                onOpenSection = { detailStack.add(DetailRoute.HomeSection(it)) },
                             )
                         }
 

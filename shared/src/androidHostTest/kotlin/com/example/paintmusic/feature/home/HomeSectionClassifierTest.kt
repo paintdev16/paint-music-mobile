@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 
 class HomeSectionClassifierTest {
@@ -273,6 +274,70 @@ class HomeSectionClassifierTest {
     }
 
     @Test
+    fun serverLayoutChangesCannotHideItemsOrLeaveEmptyHeadings() = runBlocking {
+        val items = sampleTracks(5).map { HomeItemUi.TrackItem(it) }
+        val media = listOf(
+            HomeItemUi.ArtistItem(fake.allArtists().first()),
+            HomeItemUi.AlbumItem(fake.allAlbums().first()),
+        )
+        val sections = listOf(
+            HomeSectionUi("empty", "Vacía"),
+            HomeSectionUi("songs", "Canciones", layout = HomeSectionLayout.VERTICAL_LIST, items = items),
+            HomeSectionUi("mixed", "Explora", layout = HomeSectionLayout.ARTIST_CAROUSEL, items = media),
+            HomeSectionUi("feature", "Estrenos", layout = HomeSectionLayout.FEATURED_CARD, items = media),
+            HomeSectionUi("grid", "Acceso rápido", layout = HomeSectionLayout.HORIZONTAL_GRID, items = media),
+        )
+        val catalog = object : CatalogGateway by fake {
+            override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean) =
+                HomeFeedUi(sections = sections, source = HomeFeedSource.OFFICIAL_PUBLIC)
+        }
+        val state = HomeState("mood-all") {}
+        state.load(catalog) { error(it) }
+        for (mode in HomeFeedCompositionMode.entries) {
+            state.setMode(mode)
+            val visible = state.visibleSections()
+            assertEquals(listOf("songs", "mixed", "feature", "grid"), visible.map { it.id })
+            assertTrue(visible.first().canSeeAll)
+            assertEquals(items, visible.first().items)
+            for (section in visible.drop(1)) {
+                assertEquals(HomeSectionLayout.HORIZONTAL_CAROUSEL, section.layout)
+                assertEquals(media, section.items)
+            }
+        }
+    }
+
+    @Test
+    fun returningToCategoryRetriesCancelledPageWithoutRepeatingTheToken() = runBlocking {
+        val songs = sampleTracks(2)
+        fun page(index: Int) = HomeFeedUi(
+            sections = listOf(classifyHomeSection(
+                index, "Página $index", listOf(HomeItemUi.TrackItem(songs[index])), HomeFeedSource.OFFICIAL_PUBLIC,
+            )),
+            source = HomeFeedSource.OFFICIAL_PUBLIC,
+            continuation = "page",
+            hasMore = true,
+        )
+        var calls = 0
+        val catalog = object : CatalogGateway by fake {
+            override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean) = page(0)
+            override suspend fun loadNextHomeFeedPage(continuation: String): HomeFeedUi {
+                if (++calls == 1) kotlinx.coroutines.awaitCancellation()
+                return page(1)
+            }
+        }
+        val state = HomeState("mood-all") {}
+        state.load(catalog) { error(it) }
+        val firstAttempt = async(start = CoroutineStart.UNDISPATCHED) { state.loadMore(catalog) }
+        firstAttempt.cancel()
+        firstAttempt.join()
+        state.loadMore(catalog)
+        assertEquals(listOf("Página 0", "Página 1"), state.visibleSections().map { it.title })
+        assertFalse(state.hasMorePages)
+        assertFalse(state.loadingMore)
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun emptyHistoryKeepsHomeLoadedWithPublicSections() = runBlocking {
         val tracks = sampleTracks(3)
         val catalog = object : CatalogGateway by fake {
@@ -295,5 +360,151 @@ class HomeSectionClassifierTest {
         val state = HomeState("mood-all") {}
         state.load(catalog) {}
         assertEquals(listOf("Populares"), state.visibleSections().map { it.title })
+    }
+
+    @Test
+    fun refreshScrollsToTopAndSkipsLocalDoubleRotationForServerComposedFeeds() = runBlocking {
+        val sections = listOf(
+            HomeSectionUi(
+                id = "quick",
+                title = "Selecciones rápidas",
+                type = HomeSectionType.QUICK_PICKS,
+                layout = HomeSectionLayout.VERTICAL_LIST,
+                items = sampleTracks(2).map { HomeItemUi.TrackItem(it) },
+                source = HomeFeedSource.OFFICIAL_ACCOUNT,
+            ),
+            HomeSectionUi(
+                id = "s1",
+                title = "Álbumes",
+                type = HomeSectionType.RECOMMENDED_ALBUMS,
+                layout = HomeSectionLayout.HORIZONTAL_CAROUSEL,
+                items = fake.allAlbums().take(1).map { HomeItemUi.AlbumItem(it) },
+                source = HomeFeedSource.OFFICIAL_ACCOUNT,
+            ),
+            HomeSectionUi(
+                id = "s2",
+                title = "Playlists",
+                type = HomeSectionType.RECOMMENDED_PLAYLISTS,
+                layout = HomeSectionLayout.HORIZONTAL_CAROUSEL,
+                items = fake.allPlaylists().take(1).map { HomeItemUi.PlaylistItem(it) },
+                source = HomeFeedSource.OFFICIAL_ACCOUNT,
+            ),
+            HomeSectionUi(
+                id = "s3",
+                title = "Artistas",
+                type = HomeSectionType.RECOMMENDED_ARTISTS,
+                layout = HomeSectionLayout.ARTIST_CAROUSEL,
+                items = fake.allArtists().take(1).map { HomeItemUi.ArtistItem(it) },
+                source = HomeFeedSource.OFFICIAL_ACCOUNT,
+            ),
+        )
+        val seeds = mutableListOf<Long>()
+        val catalog = object : CatalogGateway by fake {
+            override val supportsServerHomeComposition: Boolean get() = true
+            override val listeningHistory = MutableStateFlow<List<TrackUi>>(emptyList())
+            override suspend fun loadComposedHomeFeedAsync(
+                chipId: String,
+                forceRefresh: Boolean,
+                mode: HomeFeedCompositionMode,
+                seed: Long,
+            ): HomeFeedUi {
+                seeds.add(seed)
+                return HomeFeedUi(sections = sections, source = HomeFeedSource.OFFICIAL_ACCOUNT)
+            }
+        }
+        val state = HomeState("mood-all") {}
+        val initialListState = state.listState
+        state.load(catalog) { error(it) }
+        assertEquals(0, state.feedGeneration)
+        assertEquals(listOf("quick", "s1", "s2", "s3"), state.visibleSections().map { it.id })
+
+        state.refresh()
+        state.refreshForgottenLocal(catalog)
+        state.load(catalog) { error(it) }
+        assertEquals(1, state.feedGeneration)
+        assertNotSame(initialListState, state.listState)
+        assertEquals(0, state.listState.firstVisibleItemIndex)
+        assertEquals(0, state.listState.firstVisibleItemScrollOffset)
+        assertEquals(listOf(0L, 1L), seeds)
+        // Al haber sido compuesto por el servidor, Kotlin no vuelve a rotar s1 al final.
+        assertEquals(listOf("quick", "s1", "s2", "s3"), state.visibleSections().map { it.id })
+    }
+
+    @Test
+    fun loadMoreAppendsPrioritySectionsWithoutJumpingAbovePageOne() = runBlocking {
+        val tracks = sampleTracks(4)
+        val page1 = HomeFeedUi(
+            sections = listOf(
+                HomeSectionUi(
+                    id = "community",
+                    title = "De la comunidad",
+                    type = HomeSectionType.COMMUNITY_PICKS,
+                    layout = HomeSectionLayout.HORIZONTAL_CAROUSEL,
+                    items = fake.allPlaylists().take(2).map { HomeItemUi.PlaylistItem(it) },
+                    source = HomeFeedSource.OFFICIAL_ACCOUNT,
+                ),
+                HomeSectionUi(
+                    id = "videos",
+                    title = "Videos musicales para ti",
+                    type = HomeSectionType.RECOMMENDED_VIDEOS,
+                    layout = HomeSectionLayout.HORIZONTAL_CAROUSEL,
+                    items = tracks.take(2).map { HomeItemUi.VideoItem(it) },
+                    source = HomeFeedSource.OFFICIAL_ACCOUNT,
+                ),
+            ),
+            source = HomeFeedSource.OFFICIAL_ACCOUNT,
+            continuation = "page-2",
+            hasMore = true,
+        )
+        val page2 = HomeFeedUi(
+            sections = listOf(
+                HomeSectionUi(
+                    id = "forgotten",
+                    title = "Favoritos olvidados",
+                    type = HomeSectionType.FORGOTTEN_FAVORITES,
+                    layout = HomeSectionLayout.HORIZONTAL_CAROUSEL,
+                    items = tracks.drop(2).map { HomeItemUi.TrackItem(it) },
+                    source = HomeFeedSource.OFFICIAL_ACCOUNT,
+                ),
+                HomeSectionUi(
+                    id = "mixes",
+                    title = "Mixes de canciones",
+                    type = HomeSectionType.QUICK_PICKS,
+                    layout = HomeSectionLayout.VERTICAL_LIST,
+                    items = listOf(HomeItemUi.TrackItem(tracks[0]), HomeItemUi.TrackItem(tracks[3])),
+                    source = HomeFeedSource.OFFICIAL_ACCOUNT,
+                ),
+                HomeSectionUi(
+                    id = "history",
+                    title = "Volver a escuchar",
+                    type = HomeSectionType.CHRONOLOGICAL_HISTORY,
+                    layout = HomeSectionLayout.VERTICAL_LIST,
+                    items = tracks.map { HomeItemUi.TrackItem(it) },
+                    source = HomeFeedSource.OFFICIAL_ACCOUNT,
+                ),
+            ),
+            source = HomeFeedSource.OFFICIAL_ACCOUNT,
+        )
+        val catalog = object : CatalogGateway by fake {
+            override val supportsServerHomeComposition: Boolean get() = true
+            override val listeningHistory = MutableStateFlow<List<TrackUi>>(emptyList())
+            override suspend fun loadComposedHomeFeedAsync(
+                chipId: String,
+                forceRefresh: Boolean,
+                mode: HomeFeedCompositionMode,
+                seed: Long,
+            ) = page1
+            override suspend fun loadNextHomeFeedPage(continuation: String) = page2
+        }
+
+        val state = HomeState("mood-all") {}
+        state.load(catalog) { error(it) }
+        assertEquals(listOf("community", "videos"), state.visibleSections().map { it.id })
+
+        state.loadMore(catalog)
+        val visible = state.visibleSections()
+        assertEquals(listOf("community", "videos", "forgotten", "mixes"), visible.map { it.id })
+        // track[0] ya estaba en videos; solo track[3] queda en mixes sin alterar la página 1.
+        assertEquals(listOf(tracks[3].id), visible.last().trackItems.map { it.id })
     }
 }

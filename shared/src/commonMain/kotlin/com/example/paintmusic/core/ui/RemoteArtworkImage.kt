@@ -10,6 +10,8 @@ expect fun RemoteArtworkImage(
     modifier: Modifier = Modifier,
     softFocus: Boolean = false,
     fitContent: Boolean = false,
+    targetSizePx: Int = 0,
+    onFailed: (() -> Unit)? = null,
     onArtworkColor: ((androidx.compose.ui.graphics.Color) -> Unit)? = null,
     onArtworkAspectRatio: ((Float) -> Unit)? = null,
 )

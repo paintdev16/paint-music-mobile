@@ -1,86 +1,68 @@
 package com.example.paintmusic.feature.home
 
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.paintmusic.core.model.HomeItemUi
-import com.example.paintmusic.core.model.TrackUi
-import com.example.paintmusic.core.ui.TrackRowItem
+import com.example.paintmusic.core.model.HomeSectionUi
 
 /**
- * Cuadrícula horizontal desplazable (3–4 canciones por columna) pensada para
- * Selecciones rápidas y Acceso rápido, reutilizando [TrackRowItem].
+ * Cuadrícula horizontal perezosa (LazyRow con snap por columna) optimizada para
+ * selecciones rápidas y descubrimiento de canciones sin inflar páginas enteras.
  */
 @Composable
 internal fun HomeQuickPicks(
-    items: List<HomeItemUi>,
-    rowsPerColumn: Int,
-    currentTrackId: String?,
-    isPlaying: Boolean,
-    isLoading: Boolean,
-    onPlayTrack: (TrackUi) -> Unit,
-    onPlayNext: (TrackUi) -> Unit,
-    onEnqueue: (TrackUi) -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onOpenAlbum: (String) -> Unit,
-    modifier: Modifier = Modifier,
+    section: HomeSectionUi,
+    availableWidth: Dp,
+    playback: HomePlayback,
+    actions: HomeActions,
 ) {
-    val tracks = remember(items) {
-        items.mapNotNull { item ->
-            when (item) {
-                is HomeItemUi.TrackItem -> item.track
-                is HomeItemUi.VideoItem -> item.track
-                else -> null
-            }
-        }
+    val rows = section.rowsPerColumn.coerceIn(2, 5)
+    val columns = remember(section.items, rows) { section.items.chunked(rows) }
+    if (columns.isEmpty()) return
+
+    val rowState = rememberLazyListState()
+    val snapBehavior = rememberSnapFlingBehavior(
+        lazyListState = rowState,
+        snapPosition = SnapPosition.Start,
+    )
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val wide = availableWidth >= 680.dp * fontScale && columns.size >= 2
+    val columnWidth = when {
+        wide -> ((availableWidth - HomeColumnGap) / 2f).coerceAtLeast(260.dp)
+        columns.size == 1 -> availableWidth
+        // Deja asomar la siguiente columna desde la derecha; HomeItemRow ya incluye 16.dp al borde.
+        else -> (availableWidth - 28.dp).coerceIn(256.dp, 376.dp)
     }
-    if (tracks.isEmpty()) return
 
-    val safeRows = rowsPerColumn.coerceIn(2, 4)
-    val columns = remember(tracks, safeRows) { tracks.chunked(safeRows) }
-
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val columnWidth = when {
-            maxWidth >= 700.dp -> 340.dp
-            else -> (maxWidth * 0.86f).coerceIn(260.dp, 340.dp)
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            itemsIndexed(
-                items = columns,
-                key = { index, col -> "col-$index-${col.firstOrNull()?.id.orEmpty()}" },
-            ) { _, columnTracks ->
-                Column(
-                    modifier = Modifier.width(columnWidth),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    columnTracks.forEach { track ->
-                        TrackRowItem(
-                            track = track,
-                            isCurrent = track.id == currentTrackId,
-                            isPlaying = isPlaying,
-                            isLoading = isLoading,
-                            onClick = { onPlayTrack(track) },
-                            onPlayNext = { onPlayNext(track) },
-                            onEnqueue = { onEnqueue(track) },
-                            onGoToArtist = track.artistId.takeIf { it.isNotBlank() }?.let { id ->
-                                { onOpenArtist(id) }
-                            },
-                            onGoToAlbum = track.albumId.takeIf { it.isNotBlank() }?.let { id ->
-                                { onOpenAlbum(id) }
-                            },
-                        )
+    LazyRow(
+        state = rowState,
+        flingBehavior = snapBehavior,
+        modifier = Modifier.fillMaxWidth(),
+        // HomeItemRow + TrackRowItem ya añaden 16.dp internos a la izquierda de la portada.
+        contentPadding = PaddingValues(end = if (columns.size == 1 && !wide) 0.dp else HomeMargin),
+        horizontalArrangement = Arrangement.spacedBy(if (wide) HomeColumnGap else 0.dp),
+    ) {
+        itemsIndexed(
+            items = columns,
+            key = { index, column -> "$index:${column.firstOrNull()?.itemKey.orEmpty()}" },
+        ) { _, columnItems ->
+            Column(modifier = Modifier.width(columnWidth)) {
+                columnItems.forEachIndexed { rowIndex, item ->
+                    androidx.compose.runtime.key(rowIndex, item.itemKey) {
+                        HomeItemRow(item, playback, actions)
                     }
                 }
             }

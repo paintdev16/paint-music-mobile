@@ -1,9 +1,12 @@
 package com.example.paintmusic.feature.home
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -13,146 +16,101 @@ import com.example.paintmusic.core.model.HomeSectionUi
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.ui.TrackRowItem
 
-/**
- * Despacha cada [HomeSectionUi] al componente visual correspondiente según
- * su `layout` y `items`, manteniendo claves estables y fallback seguro.
- */
+@Immutable
+internal data class HomeActions(
+    val play: (TrackUi) -> Unit,
+    val playNext: (TrackUi) -> Unit,
+    val enqueue: (TrackUi) -> Unit,
+    val openAlbum: (String) -> Unit,
+    val openPlaylist: (String) -> Unit,
+    val openArtist: (String) -> Unit,
+    val startRadio: (HomeItemUi.RadioItem) -> Unit,
+    val openUnknown: (String) -> Unit,
+    val openPodcast: (String) -> Unit = openUnknown,
+) {
+    fun open(item: HomeItemUi) = when (item) {
+        is HomeItemUi.TrackItem -> play(item.track)
+        is HomeItemUi.VideoItem -> play(item.track)
+        is HomeItemUi.AlbumItem -> openAlbum(item.album.id)
+        is HomeItemUi.PlaylistItem -> openPlaylist(item.playlist.id)
+        is HomeItemUi.ArtistItem -> openArtist(item.artist.id)
+        is HomeItemUi.RadioItem -> startRadio(item)
+        is HomeItemUi.PodcastShowItem -> openPodcast(item.podcast.title)
+        is HomeItemUi.PodcastEpisodeItem -> openPodcast(item.episode.title)
+        is HomeItemUi.UnknownItem -> openUnknown(item.title)
+    }
+}
+
+@Immutable
+internal data class HomePlayback(val currentId: String?, val isPlaying: Boolean, val isLoading: Boolean)
+
 @Composable
 internal fun HomeSectionRenderer(
     section: HomeSectionUi,
-    cardSize: Dp,
-    currentTrackId: String?,
-    isPlaying: Boolean,
-    isLoading: Boolean,
-    onPlayTrack: (TrackUi) -> Unit,
-    onPlaySectionTracks: (List<TrackUi>, Boolean) -> Unit,
-    onPlayNext: (TrackUi) -> Unit,
-    onEnqueue: (TrackUi) -> Unit,
-    onOpenAlbum: (String) -> Unit,
-    onOpenPlaylist: (String) -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onStartRadio: (HomeItemUi.RadioItem) -> Unit,
+    availableWidth: Dp,
+    playback: HomePlayback,
+    actions: HomeActions,
+    onPlayAll: (List<TrackUi>) -> Unit,
     onSeeAll: (HomeSectionUi) -> Unit,
-    onOpenUnknown: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (section.items.isEmpty()) return
-    val playableTracks = section.trackItems
-
-    Column(modifier = modifier.fillMaxWidth()) {
+    val tracks = section.trackItems
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         HomeSectionHeader(
-            title = section.title,
-            subtitle = section.subtitle,
-            thumbnailUrl = section.thumbnailUrl,
-            onPlayAll = if (section.canPlayAll && playableTracks.size >= 2) {
-                { onPlaySectionTracks(playableTracks, false) }
-            } else {
-                null
-            },
-            actionLabel = if (section.canSeeAll) "Ver todo" else null,
-            onAction = if (section.canSeeAll) {
+            section = section,
+            availableWidth = availableWidth,
+            onPlayAll = if (section.canPlayAll && tracks.size >= 2) {
+                { onPlayAll(tracks) }
+            } else null,
+            onSeeAll = if (section.canSeeAll) {
                 { onSeeAll(section) }
-            } else {
-                null
-            },
+            } else null,
         )
-
         when (section.layout) {
-            HomeSectionLayout.ARTIST_CAROUSEL -> HomeArtistShelf(
-                items = section.items,
-                onOpenArtist = onOpenArtist,
-            )
-
-            HomeSectionLayout.HORIZONTAL_GRID -> HomeQuickPicks(
-                items = section.items,
-                rowsPerColumn = section.rowsPerColumn,
-                currentTrackId = currentTrackId,
-                isPlaying = isPlaying,
-                isLoading = isLoading,
-                onPlayTrack = onPlayTrack,
-                onPlayNext = onPlayNext,
-                onEnqueue = onEnqueue,
-                onOpenArtist = onOpenArtist,
-                onOpenAlbum = onOpenAlbum,
-            )
-
-            HomeSectionLayout.FEATURED_CARD -> HomeFeaturedCard(
-                item = section.items.first(),
-                onPlayTrack = onPlayTrack,
-                onOpenAlbum = onOpenAlbum,
-                onOpenPlaylist = onOpenPlaylist,
-                onOpenArtist = onOpenArtist,
-                onStartRadio = onStartRadio,
-            )
-
+            HomeSectionLayout.HORIZONTAL_GRID -> HomeQuickPicks(section, availableWidth, playback, actions)
+            HomeSectionLayout.FEATURED_CARD -> HomeFeaturedCard(section.items.first(), actions)
             HomeSectionLayout.VERTICAL_LIST,
             HomeSectionLayout.GENERIC_LIST,
-            -> {
-                val preview = section.items.take(4)
-                preview.forEach { item ->
-                    when (item) {
-                        is HomeItemUi.TrackItem -> TrackRowItem(
-                            track = item.track,
-                            isCurrent = item.track.id == currentTrackId,
-                            isPlaying = isPlaying,
-                            isLoading = isLoading,
-                            onClick = { onPlayTrack(item.track) },
-                            onPlayNext = { onPlayNext(item.track) },
-                            onEnqueue = { onEnqueue(item.track) },
-                            onGoToArtist = item.track.artistId.takeIf { it.isNotBlank() }?.let { id ->
-                                { onOpenArtist(id) }
-                            },
-                            onGoToAlbum = item.track.albumId.takeIf { it.isNotBlank() }?.let { id ->
-                                { onOpenAlbum(id) }
-                            },
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-
-                        is HomeItemUi.VideoItem -> TrackRowItem(
-                            track = item.track,
-                            isCurrent = item.track.id == currentTrackId,
-                            isPlaying = isPlaying,
-                            isLoading = isLoading,
-                            onClick = { onPlayTrack(item.track) },
-                            onPlayNext = { onPlayNext(item.track) },
-                            onEnqueue = { onEnqueue(item.track) },
-                            onGoToArtist = item.track.artistId.takeIf { it.isNotBlank() }?.let { id ->
-                                { onOpenArtist(id) }
-                            },
-                            onGoToAlbum = item.track.albumId.takeIf { it.isNotBlank() }?.let { id ->
-                                { onOpenAlbum(id) }
-                            },
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-
-                        else -> HomeFeaturedCard(
-                            item = item,
-                            onPlayTrack = onPlayTrack,
-                            onOpenAlbum = onOpenAlbum,
-                            onOpenPlaylist = onOpenPlaylist,
-                            onOpenArtist = onOpenArtist,
-                            onStartRadio = onStartRadio,
-                            modifier = Modifier.padding(vertical = 4.dp),
-                        )
+            -> Column {
+                section.items.take(HomeListPreviewSize).forEachIndexed { index, item ->
+                    key(index, item.itemKey) {
+                        HomeItemRow(item, playback, actions)
                     }
                 }
             }
-
+            HomeSectionLayout.ARTIST_CAROUSEL,
             HomeSectionLayout.HERO_MIX,
             HomeSectionLayout.HORIZONTAL_CAROUSEL,
-            -> HomeCarousel(
-                items = section.items,
-                cardSize = cardSize,
-                currentTrackId = currentTrackId,
-                isPlaying = isPlaying,
-                isLoading = isLoading,
-                onPlayTrack = onPlayTrack,
-                onOpenAlbum = onOpenAlbum,
-                onOpenPlaylist = onOpenPlaylist,
-                onOpenArtist = onOpenArtist,
-                onStartRadio = onStartRadio,
-                onOpenUnknown = onOpenUnknown,
-            )
+            -> HomeCarousel(section.items, availableWidth, playback, actions)
         }
     }
+}
+
+internal val HomeItemUi.trackOrNull: TrackUi?
+    get() = when (this) {
+        is HomeItemUi.TrackItem -> track
+        is HomeItemUi.VideoItem -> track
+        else -> null
+    }
+
+@Composable
+internal fun HomeItemRow(item: HomeItemUi, playback: HomePlayback, actions: HomeActions) {
+    val track = item.trackOrNull
+    if (track == null) {
+        HomeFeaturedCard(item, actions, compact = true)
+        return
+    }
+    TrackRowItem(
+        track = track,
+        isCurrent = track.id == playback.currentId,
+        isPlaying = playback.isPlaying,
+        isLoading = playback.isLoading,
+        titleMaxLines = 2,
+        onClick = { actions.play(track) },
+        onPlayNext = { actions.playNext(track) },
+        onEnqueue = { actions.enqueue(track) },
+        onGoToArtist = track.artistId.takeIf { it.isNotBlank() }?.let { id -> { actions.openArtist(id) } },
+        onGoToAlbum = track.albumId.takeIf { it.isNotBlank() }?.let { id -> { actions.openAlbum(id) } },
+        modifier = Modifier.padding(horizontal = 4.dp),
+    )
 }

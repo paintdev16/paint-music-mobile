@@ -1,5 +1,6 @@
 package com.example.paintmusic.feature.home
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.paintmusic.core.ui.PaintIcons
 
+/**
+ * Barra de búsqueda minimalista de Inicio, independiente de las categorías.
+ */
 @Composable
 internal fun HomeHeader(
     onSearch: () -> Unit,
@@ -30,29 +34,35 @@ internal fun HomeHeader(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = HomeMargin, vertical = 6.dp),
         shape = CircleShape,
-        color = colors.surfaceContainer,
+        color = colors.surfaceContainerHigh,
         contentColor = colors.onSurfaceVariant,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.22f)),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 52.dp)
+                    .heightIn(min = 50.dp)
                     .clickable(role = Role.Button, onClick = onSearch)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(start = 16.dp, end = if (profileButton == null) 16.dp else 8.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(
                     imageVector = PaintIcons.Search,
                     contentDescription = null,
-                    modifier = Modifier.size(22.dp),
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(21.dp),
                 )
                 Text(
                     text = "Buscar música",
                     style = MaterialTheme.typography.bodyLarge,
+                    color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
