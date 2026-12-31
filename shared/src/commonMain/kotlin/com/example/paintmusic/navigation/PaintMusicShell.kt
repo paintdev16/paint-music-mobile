@@ -104,6 +104,7 @@ import com.example.paintmusic.feature.player.expandPlayerOnSwipe
 import com.example.paintmusic.feature.player.rememberLyricsContent
 import com.example.paintmusic.feature.queue.QueueSheet
 import com.example.paintmusic.feature.search.PaintMusicSearchBar
+import com.example.paintmusic.feature.search.SearchBackHandler
 import com.example.paintmusic.feature.search.SearchProfileButton
 import com.example.paintmusic.feature.settings.AppUpdateDialog
 import com.example.paintmusic.feature.settings.SettingsScreen
@@ -157,6 +158,30 @@ fun PaintMusicShell(
     var audioPanel by rememberSaveable { mutableStateOf<PlayerAudioPanel?>(null) }
     var playlistSave by remember { mutableStateOf<PlaylistSaveState?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+
+    val canHandleSystemBack =
+        showUpdateDialog ||
+            playlistSave != null ||
+            audioPanel != null ||
+            isQueueOpen ||
+            isFullPlayerOpen ||
+            isSearchOpen ||
+            detailStack.isNotEmpty() ||
+            activeTab != MainTab.HOME
+
+    SearchBackHandler(enabled = canHandleSystemBack) {
+        when {
+            showUpdateDialog -> showUpdateDialog = false
+            playlistSave != null -> playlistSave = null
+            audioPanel != null -> audioPanel = null
+            isQueueOpen -> isQueueOpen = false
+            isFullPlayerOpen && isLyricsOpen -> isLyricsOpen = false
+            isFullPlayerOpen -> isFullPlayerOpen = false
+            isSearchOpen -> isSearchOpen = false
+            detailStack.isNotEmpty() -> detailStack.removeAt(detailStack.lastIndex)
+            activeTab != MainTab.HOME -> activeTab = MainTab.HOME
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
