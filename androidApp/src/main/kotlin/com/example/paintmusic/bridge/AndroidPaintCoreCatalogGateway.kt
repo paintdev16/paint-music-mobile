@@ -13,9 +13,14 @@ import com.example.paintmusic.core.bridge.PlaylistDetailCursor
 import com.example.paintmusic.core.model.AlbumUi
 import com.example.paintmusic.core.model.ArtistUi
 import com.example.paintmusic.core.model.CoverPalette
+import com.example.paintmusic.core.model.HomeChipUi
+import com.example.paintmusic.core.model.HomeFeedCompositionMode
 import com.example.paintmusic.core.model.HomeFeedSource
 import com.example.paintmusic.core.model.HomeFeedUi
 import com.example.paintmusic.core.model.HomeItemUi
+import com.example.paintmusic.core.model.HomeSectionLayout
+import com.example.paintmusic.core.model.HomeSectionType
+import com.example.paintmusic.core.model.HomeSectionUi
 import com.example.paintmusic.core.model.LyricLineUi
 import com.example.paintmusic.feature.home.classifyHomeSection
 import com.example.paintmusic.feature.home.isMixTitle
@@ -38,6 +43,8 @@ import com.paintcore.LibraryKind
 import com.paintcore.PaintCoreException
 import com.paintcore.PaintCoreSdk
 import com.paintcore.PlaylistContinuation
+import com.paintcore.RichHomeFeed
+import com.paintcore.RichHomeSection
 import com.paintcore.SuggestedTrackKind
 import com.paintcore.Thumbnail
 import com.paintcore.Track
@@ -87,6 +94,10 @@ internal class AndroidPaintCoreCatalogGateway(
 
     private val _homeRefreshTrigger = MutableStateFlow(0)
     override val homeRefreshTrigger: StateFlow<Int> = _homeRefreshTrigger.asStateFlow()
+
+    private val _homeChipsFlow = MutableStateFlow<List<HomeChipUi>>(fallback.homeChips)
+    override val homeChips: List<HomeChipUi> get() = _homeChipsFlow.value
+    override val homeChipsFlow: StateFlow<List<HomeChipUi>> = _homeChipsFlow.asStateFlow()
 
     private data class PendingFavoriteMutation(val value: Boolean, val token: Long)
 
@@ -240,6 +251,7 @@ internal class AndroidPaintCoreCatalogGateway(
         remoteOwnedLoaded = false
         _librarySyncError.value = null
         _librarySyncing.value = false
+        _homeChipsFlow.value = fallback.homeChips
         homeFeedCache.clear()
         _homeRefreshTrigger.update { it + 1 }
         if (isAuthenticated) {
@@ -913,89 +925,64 @@ internal class AndroidPaintCoreCatalogGateway(
         return withContext(Dispatchers.IO) { songRadio(seed, 0L, songsOnly = true).tracks }
     }
 
-    override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean): HomeFeedUi {
+    override val supportsServerHomeComposition: Boolean get() = true
+
+    override suspend fun loadHomeFeedAsync(chipId: String, forceRefresh: Boolean): HomeFeedUi =
+        loadComposedHomeFeedAsync(chipId, forceRefresh, HomeFeedCompositionMode.PERSONALIZED, 0L)
+
+    override suspend fun loadComposedHomeFeedAsync(
+        chipId: String,
+        forceRefresh: Boolean,
+        mode: HomeFeedCompositionMode,
+        seed: Long,
+    ): HomeFeedUi {
         if (sdk == null && !PaintCoreNative.isLoaded) {
             return fallback.loadHomeFeedAsync(chipId, forceRefresh)
         }
-        val cacheKey = "${authenticated}:$chipId"
-        if (!forceRefresh) {
-            homeFeedCache[cacheKey]?.let { entry ->
-                val isFresh = android.os.SystemClock.elapsedRealtime() - entry.cachedAtMs < HOME_CACHE_TTL_MS
-                if (isFresh) {
-                    return entry.feed.copy(
-                        tracks = entry.feed.tracks.map(::withKnownDuration),
-                        sections = entry.feed.sections.map { section ->
-                            section.copy(
-                                items = section.items.map { item ->
-                                    when (item) {
-                                        is HomeItemUi.TrackItem -> item.copy(track = withKnownDuration(item.track))
-                                        is HomeItemUi.VideoItem -> item.copy(track = withKnownDuration(item.track))
-                                        else -> item
-                                    }
-                                },
-                            )
-                        },
-                    )
-                }
-            }
-        }
+        val selectedChip = homeChips.firstOrNull { it.id == chipId }
+        val isAllChip = chipId == "mood-all"
+        val isOfficialChip = selectedChip?.isOfficial == true && !selectedChip.params.isNullOrBlank()
         val session = homeRefreshTrigger.value
 
-        if (chipId == "mood-all" && sdk != null) {
-            if (authenticated && forceRefresh) {
-                refreshRemoteHistory(authoritative = true)
-                refreshRemoteFavorites()
-            }
-            var usedAuthenticated = false
-            val homeFeed = if (authenticated) {
-                try {
-                    sdk.authenticatedHomeFeed().also { usedAuthenticated = true }
+        if (sdk != null && (isAllChip || isOfficialChip)) {
+            if (authenticated) {
+                if (isAllChip && forceRefresh) {
+                    refreshRemoteHistory(authoritative = true)
+                    refreshRemoteFavorites()
+                }
+                val params = if (isAllChip) null else selectedChip?.params
+                val rich = try {
+                    sdk.authenticatedHomeFeedFiltered(
+                        params = params,
+                        mode = mode.wireValue,
+                        forceRefresh = forceRefresh,
+                        seed = seed,
+                    )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: PaintCoreException) {
                     handleSdkFailure(error)
-                    sdk.publicHomeFeed()
+                    if (!isAllChip) throw error
+                    return loadPublicRichHomeFeed(cacheKey = "false:$chipId", session = session, forceRefresh = forceRefresh)
                 }
-            } else {
-                sdk.publicHomeFeed()
-            }
-            val source = if (usedAuthenticated) {
-                HomeFeedSource.OFFICIAL_ACCOUNT
-            } else {
-                HomeFeedSource.OFFICIAL_PUBLIC
-            }
-            val preservedSections = homeFeed.sections.mapIndexedNotNull { index, section ->
-                val mappedItems = section.items.mapNotNull { item -> mapSdkHomeItem(item) }
-                if (mappedItems.isEmpty()) return@mapIndexedNotNull null
-                classifyHomeSection(
-                    index = index,
-                    rawTitle = section.title,
-                    items = mappedItems,
-                    source = source,
+                val feed = mapRichHomeFeed(
+                    rich = rich,
+                    source = HomeFeedSource.OFFICIAL_ACCOUNT,
+                    updateChips = isAllChip && session == homeRefreshTrigger.value,
                 )
+                if (feed.isEmpty) throw IllegalStateException("PaintCore no devolvió contenido de Inicio.")
+                return feed
+            } else if (isAllChip) {
+                return loadPublicRichHomeFeed(cacheKey = "false:$chipId", session = session, forceRefresh = forceRefresh)
             }
-            val allTracks = preservedSections.flatMap { it.trackItems }.distinctBy { it.id }
-            val allPlaylists = preservedSections.flatMap { section ->
-                section.items.mapNotNull { (it as? HomeItemUi.PlaylistItem)?.playlist }
-            }.distinctBy { it.id }
-            val allAlbums = preservedSections.flatMap { section ->
-                section.items.mapNotNull { (it as? HomeItemUi.AlbumItem)?.album }
-            }.distinctBy { it.id }
-            val feed = HomeFeedUi(
-                tracks = allTracks,
-                playlists = allPlaylists,
-                albums = allAlbums,
-                sections = preservedSections,
-                source = source,
-            )
-            if (feed.isEmpty) throw IllegalStateException("PaintCore no devolvió contenido de Inicio.")
-            if (session == homeRefreshTrigger.value) {
-                homeFeedCache[cacheKey] = CachedHomeEntry(feed, android.os.SystemClock.elapsedRealtime())
-            }
-            return feed
         }
 
-        val query = homeChips.firstOrNull { it.id == chipId }?.catalogQuery ?: "top music hits"
+        val cacheKey = "${authenticated}:$chipId"
+        if (!forceRefresh) {
+            cachedHomeFeedOrNull(cacheKey)?.let { return it }
+        }
+
+        val query = selectedChip?.catalogQuery ?: "top music hits"
 
         return coroutineScope {
             val songsDeferred = async {
@@ -1463,7 +1450,200 @@ internal class AndroidPaintCoreCatalogGateway(
         )
     }
 
-    private fun mapSdkHomeItem(item: CatalogItem): HomeItemUi? = when (item.type) {
+    override suspend fun loadNextHomeFeedPage(continuation: String): HomeFeedUi? {
+        val instance = sdk ?: return null
+        if (!authenticated || continuation.isBlank()) return null
+        val rich = try {
+            instance.authenticatedHomeFeedNextPage(continuation)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: PaintCoreException) {
+            handleSdkFailure(error)
+            return null
+        } catch (error: Exception) {
+            Log.w(TAG, "No se pudo cargar la siguiente página de Inicio: ${error.message}")
+            return null
+        }
+        return mapRichHomeFeed(rich, HomeFeedSource.OFFICIAL_ACCOUNT, updateChips = false)
+    }
+
+    private suspend fun loadPublicRichHomeFeed(
+        cacheKey: String,
+        session: Int,
+        forceRefresh: Boolean,
+    ): HomeFeedUi {
+        if (!forceRefresh) {
+            cachedHomeFeedOrNull(cacheKey)?.let { return it }
+        }
+        val rich = checkNotNull(sdk).publicHomeFeedRich()
+        val feed = mapRichHomeFeed(
+            rich = rich,
+            source = HomeFeedSource.OFFICIAL_PUBLIC,
+            updateChips = session == homeRefreshTrigger.value,
+        )
+        if (feed.isEmpty) throw IllegalStateException("PaintCore no devolvió contenido de Inicio.")
+        if (session == homeRefreshTrigger.value && !feed.stale) {
+            homeFeedCache[cacheKey] = CachedHomeEntry(feed, android.os.SystemClock.elapsedRealtime())
+        }
+        return feed
+    }
+
+    private fun cachedHomeFeedOrNull(cacheKey: String): HomeFeedUi? {
+        val entry = homeFeedCache[cacheKey] ?: return null
+        val isFresh = android.os.SystemClock.elapsedRealtime() - entry.cachedAtMs < HOME_CACHE_TTL_MS
+        if (!isFresh) return null
+        return entry.feed.copy(
+            tracks = entry.feed.tracks.map(::withKnownDuration),
+            sections = entry.feed.sections.map { section ->
+                section.copy(
+                    items = section.items.map { item ->
+                        when (item) {
+                            is HomeItemUi.TrackItem -> item.copy(track = withKnownDuration(item.track))
+                            is HomeItemUi.VideoItem -> item.copy(track = withKnownDuration(item.track))
+                            else -> item
+                        }
+                    },
+                )
+            },
+        )
+    }
+
+    private fun mapRichHomeFeed(
+        rich: RichHomeFeed,
+        source: HomeFeedSource,
+        updateChips: Boolean,
+    ): HomeFeedUi {
+        val mappedChips = if (rich.chips.isNotEmpty()) {
+            val official = rich.chips.mapNotNull { chip ->
+                val title = chip.title.trim()
+                val params = chip.params?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                if (title.isEmpty()) return@mapNotNull null
+                HomeChipUi(
+                    id = chip.id.ifBlank { "chip_${params.hashCode()}" },
+                    label = title,
+                    catalogQuery = title,
+                    params = params,
+                    selected = chip.selected,
+                    isOfficial = true,
+                )
+            }.distinctBy { it.params }
+            if (official.isNotEmpty()) {
+                val defaultRoot = HomeChipUi(
+                    id = "mood-all",
+                    label = "Para ti",
+                    catalogQuery = "top music hits",
+                    selected = official.none { it.selected },
+                    isOfficial = true,
+                )
+                listOf(defaultRoot) + official
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+        if (updateChips && mappedChips.isNotEmpty()) {
+            _homeChipsFlow.value = mappedChips
+        }
+
+        val preservedSections = rich.sections.mapIndexedNotNull { index, section ->
+            mapRichHomeSection(index, section, source)
+        }
+        val allTracks = preservedSections.flatMap { it.trackItems }.distinctBy { it.id }
+        val allPlaylists = preservedSections.flatMap { section ->
+            section.items.mapNotNull { (it as? HomeItemUi.PlaylistItem)?.playlist }
+        }.distinctBy { it.id }
+        val allAlbums = preservedSections.flatMap { section ->
+            section.items.mapNotNull { (it as? HomeItemUi.AlbumItem)?.album }
+        }.distinctBy { it.id }
+        return HomeFeedUi(
+            tracks = allTracks,
+            playlists = allPlaylists,
+            albums = allAlbums,
+            sections = preservedSections,
+            source = source,
+            hasMore = !rich.continuation.isNullOrBlank(),
+            chips = mappedChips,
+            continuation = rich.continuation,
+            stale = rich.stale,
+        )
+    }
+
+    private fun mapRichHomeSection(
+        index: Int,
+        section: RichHomeSection,
+        source: HomeFeedSource,
+    ): HomeSectionUi? {
+        val mappedItems = section.items.mapNotNull { richItem ->
+            mapSdkHomeItem(richItem.item, richItem.subtitle)
+        }
+        if (mappedItems.isEmpty()) return null
+        val sectionSource = when (section.provenance) {
+            "local_generated" -> HomeFeedSource.GENERATED_LOCAL
+            else -> source
+        }
+        val classified = classifyHomeSection(
+            index = index,
+            rawTitle = section.title,
+            items = mappedItems,
+            source = sectionSource,
+        )
+        val mappedType = mapCoreSectionKind(section.kind) ?: classified.type
+        val mappedLayout = mapCorePresentation(section.presentation) ?: classified.layout
+        val rowsPerColumn = section.itemsPerColumn?.coerceIn(2, 5) ?: classified.rowsPerColumn
+        val trackCount = mappedItems.count { it is HomeItemUi.TrackItem || it is HomeItemUi.VideoItem }
+        return classified.copy(
+            id = section.id.ifBlank { classified.id },
+            title = section.title?.takeIf(String::isNotBlank) ?: classified.title,
+            subtitle = section.subtitle?.takeIf(String::isNotBlank) ?: classified.subtitle,
+            thumbnailUrl = section.thumbnail?.url ?: classified.thumbnailUrl,
+            type = mappedType,
+            layout = mappedLayout,
+            rowsPerColumn = rowsPerColumn,
+            source = sectionSource,
+            canPlayAll = trackCount >= 2,
+            paginationToken = section.navigation?.playlistId ?: section.navigation?.browseId,
+        )
+    }
+
+    private fun mapCoreSectionKind(kind: String): HomeSectionType? = when {
+        kind == "forgotten_favorites" -> HomeSectionType.FORGOTTEN_FAVORITES
+        kind == "quick_picks" -> HomeSectionType.QUICK_PICKS
+        kind == "speed_dial" -> HomeSectionType.QUICK_ACCESS
+        kind == "your_favorites" -> HomeSectionType.FAVORITES
+        kind == "listen_again" -> HomeSectionType.CHRONOLOGICAL_HISTORY
+        kind == "continue_listening" -> HomeSectionType.CONTINUE_LISTENING
+        kind == "similar_to_artist" -> HomeSectionType.SIMILAR_TO
+        kind == "recommended_albums" -> HomeSectionType.RECOMMENDED_ALBUMS
+        kind == "recommended_artists" -> HomeSectionType.RECOMMENDED_ARTISTS
+        kind == "my_supermix" ||
+            kind.startsWith("my_mix_") ||
+            kind == "discover_mix" ||
+            kind == "new_release_mix" ||
+            kind == "replay_mix" ||
+            kind == "genre_mix" ||
+            kind == "mood_activity_mix" -> HomeSectionType.PERSONAL_MIX
+        kind == "recommended_radios" -> HomeSectionType.RECOMMENDED_RADIOS
+        kind == "new_releases" -> HomeSectionType.NEW_RELEASES
+        kind == "recommended_playlists" -> HomeSectionType.RECOMMENDED_PLAYLISTS
+        kind == "versions_and_remixes" -> HomeSectionType.COVERS_AND_REMIXES
+        kind == "recommended_videos" -> HomeSectionType.RECOMMENDED_VIDEOS
+        kind == "related_artists_music" -> HomeSectionType.RECOMMENDED_ARTISTS
+        kind == "community_picks" -> HomeSectionType.COMMUNITY_PICKS
+        kind == "popular_songs" -> HomeSectionType.POPULAR_SONGS
+        kind == "recommended_podcasts" -> HomeSectionType.PODCASTS
+        else -> null
+    }
+
+    private fun mapCorePresentation(presentation: String): HomeSectionLayout? = when (presentation) {
+        "horizontal_carousel" -> HomeSectionLayout.HORIZONTAL_CAROUSEL
+        "vertical_list" -> HomeSectionLayout.VERTICAL_LIST
+        "grid", "multi_row_horizontal_list" -> HomeSectionLayout.HORIZONTAL_GRID
+        "featured_card" -> HomeSectionLayout.FEATURED_CARD
+        else -> null
+    }
+
+    private fun mapSdkHomeItem(item: CatalogItem, subtitleOverride: String? = null): HomeItemUi? = when (item.type) {
         CatalogItemType.Track -> {
             val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.TrackHit
                 ?: return null
@@ -1471,22 +1651,34 @@ internal class AndroidPaintCoreCatalogGateway(
             val isVideo = item.track?.suggestionDetails?.kind == SuggestedTrackKind.Video ||
                 track.isVideo || track.isWideThumbnail
             if (isVideo) {
-                HomeItemUi.VideoItem(track = track.copy(isVideo = true), subtitle = track.artistName)
+                HomeItemUi.VideoItem(
+                    track = track.copy(isVideo = true),
+                    subtitle = subtitleOverride?.takeIf(String::isNotBlank) ?: track.artistName,
+                )
             } else {
-                HomeItemUi.TrackItem(track = track, subtitle = track.artistName)
+                HomeItemUi.TrackItem(
+                    track = track,
+                    subtitle = subtitleOverride?.takeIf(String::isNotBlank) ?: track.artistName,
+                )
             }
         }
         CatalogItemType.Artist -> {
             val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.ArtistHit
                 ?: return null
-            HomeItemUi.ArtistItem(hit.artist, subtitle = "Artista")
+            HomeItemUi.ArtistItem(
+                hit.artist,
+                subtitle = subtitleOverride?.takeIf(String::isNotBlank) ?: "Artista",
+            )
         }
         CatalogItemType.Album -> {
             val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.AlbumHit
                 ?: return null
             val cleanAlbum = hit.album.copy(subtitle = "Álbum")
             dynamicAlbums[cleanAlbum.id] = cleanAlbum
-            HomeItemUi.AlbumItem(cleanAlbum, subtitle = cleanAlbum.artistName)
+            HomeItemUi.AlbumItem(
+                cleanAlbum,
+                subtitle = subtitleOverride?.takeIf(String::isNotBlank) ?: cleanAlbum.artistName,
+            )
         }
         CatalogItemType.Playlist -> {
             val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.PlaylistHit
@@ -1497,7 +1689,8 @@ internal class AndroidPaintCoreCatalogGateway(
                 HomeItemUi.RadioItem(
                     id = hit.playlist.id,
                     title = hit.playlist.title,
-                    subtitle = hit.playlist.author.ifBlank { "Radio" },
+                    subtitle = subtitleOverride?.takeIf(String::isNotBlank)
+                        ?: hit.playlist.author.ifBlank { "Radio" },
                     playlistId = hit.playlist.id,
                     palette = hit.playlist.palette,
                     thumbnailUrl = hit.playlist.thumbnailUrl,
@@ -1505,7 +1698,8 @@ internal class AndroidPaintCoreCatalogGateway(
             } else {
                 HomeItemUi.PlaylistItem(
                     playlist = hit.playlist,
-                    subtitle = if (isMix) "Mix personalizado" else hit.playlist.author.ifBlank { "Playlist" },
+                    subtitle = subtitleOverride?.takeIf(String::isNotBlank)
+                        ?: if (isMix) "Mix personalizado" else hit.playlist.author.ifBlank { "Playlist" },
                     isMix = isMix,
                 )
             }
@@ -1513,19 +1707,26 @@ internal class AndroidPaintCoreCatalogGateway(
         CatalogItemType.PodcastShow -> {
             val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.PodcastHit
                 ?: return null
-            HomeItemUi.PodcastShowItem(hit.podcast, subtitle = "Podcast")
+            HomeItemUi.PodcastShowItem(
+                hit.podcast,
+                subtitle = subtitleOverride?.takeIf(String::isNotBlank) ?: "Podcast",
+            )
         }
         CatalogItemType.PodcastEpisode -> {
             val hit = mapSdkCatalogItem(item, includeVideos = true) as? SearchHitUi.EpisodeHit
                 ?: return null
-            HomeItemUi.PodcastEpisodeItem(hit.episode, subtitle = "Episodio")
+            HomeItemUi.PodcastEpisodeItem(
+                hit.episode,
+                subtitle = subtitleOverride?.takeIf(String::isNotBlank) ?: "Episodio",
+            )
         }
         CatalogItemType.Unknown -> {
             if (item.title.isBlank()) return null
             HomeItemUi.UnknownItem(
                 id = item.id.ifBlank { item.title },
                 title = item.title,
-                subtitle = item.author?.takeIf { it.isNotBlank() },
+                subtitle = subtitleOverride?.takeIf(String::isNotBlank)
+                    ?: item.author?.takeIf { it.isNotBlank() },
                 palette = paletteFor(item.id.ifBlank { item.title }),
                 thumbnailUrl = bestThumbnailUrl(item.thumbnails),
             )

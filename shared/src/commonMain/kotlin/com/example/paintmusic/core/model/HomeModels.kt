@@ -11,9 +11,9 @@ enum class HomeFeedSource {
 }
 
 /** Modalidad de orden y composición de la pestaña Inicio. */
-enum class HomeFeedCompositionMode(val label: String) {
-    PERSONALIZED("Personalizado"),
-    ORIGINAL("Original"),
+enum class HomeFeedCompositionMode(val label: String, val wireValue: String) {
+    PERSONALIZED("Personalizado", "personalized"),
+    ORIGINAL("Original", "original"),
 }
 
 /** Tipo semántico de cada sección de Inicio. */

@@ -4,9 +4,12 @@ import com.example.paintmusic.core.model.AlbumUi
 import com.example.paintmusic.core.model.AppSettingsUiState
 import com.example.paintmusic.core.model.ArtistUi
 import com.example.paintmusic.core.model.AuthUiState
+import com.example.paintmusic.core.model.DownloadQualityUi
+import com.example.paintmusic.core.model.DownloadsUiState
 import com.example.paintmusic.core.model.EqualizerUi
 import com.example.paintmusic.core.model.EqualizerPresetUi
 import com.example.paintmusic.core.model.HomeChipUi
+import com.example.paintmusic.core.model.HomeFeedCompositionMode
 import com.example.paintmusic.core.model.HomeFeedUi
 import com.example.paintmusic.core.model.LyricLineUi
 import com.example.paintmusic.core.model.PlaylistUi
@@ -35,6 +38,7 @@ interface CatalogGateway {
     val homeRefreshTrigger: StateFlow<Int> get() = DefaultHomeRefreshTrigger
     val isAuthenticatedCatalog: Boolean get() = false
     val homeChips: List<HomeChipUi>
+    val homeChipsFlow: StateFlow<List<HomeChipUi>>? get() = null
     val recentSearches: StateFlow<List<String>>
     val favoriteTrackIds: StateFlow<Set<String>>
     val savedPlaylists: StateFlow<List<PlaylistUi>>
@@ -70,6 +74,17 @@ interface CatalogGateway {
             playlists = allPlaylists(),
             albums = allAlbums(),
         )
+
+    val supportsServerHomeComposition: Boolean get() = false
+
+    suspend fun loadComposedHomeFeedAsync(
+        chipId: String,
+        forceRefresh: Boolean,
+        mode: HomeFeedCompositionMode,
+        seed: Long,
+    ): HomeFeedUi = loadHomeFeedAsync(chipId, forceRefresh)
+
+    suspend fun loadNextHomeFeedPage(continuation: String): HomeFeedUi? = null
     /**
      * Canciones escuchadas hace al menos [minAgeDays] días según fechas reales locales.
      * Nunca inventa fechas: si no existen registros temporales fiables devuelve lista vacía.
@@ -191,6 +206,7 @@ private val DefaultSavedArtists: StateFlow<List<ArtistUi>> = MutableStateFlow(em
 private val DefaultLibrarySongs: StateFlow<List<TrackUi>> = MutableStateFlow(emptyList())
 private val DefaultLibrarySyncing: StateFlow<Boolean> = MutableStateFlow(false)
 private val DefaultLibrarySyncError: StateFlow<String?> = MutableStateFlow(null)
+private val DefaultDownloadsState: StateFlow<DownloadsUiState> = MutableStateFlow(DownloadsUiState())
 
 /**
  * Contrato de autenticación de cuenta de YouTube Music alineado con `paint_core::auth`.
@@ -208,9 +224,20 @@ interface AuthController {
  */
 interface AppSettingsController {
     val state: StateFlow<AppSettingsUiState>
+    val downloads: StateFlow<DownloadsUiState> get() = DefaultDownloadsState
     val downloadMessages: Flow<String> get() = emptyFlow()
     fun download(track: TrackUi) = Unit
+    fun downloadTracks(tracks: List<TrackUi>) = tracks.forEach(::download)
+    fun pauseDownload(mediaId: String) = Unit
+    fun resumeDownload(mediaId: String) = Unit
+    fun cancelDownload(mediaId: String) = Unit
+    fun retryDownload(mediaId: String) = Unit
+    fun pauseAllDownloads() = Unit
+    fun resumeAllDownloads() = Unit
+    fun cancelAllDownloads() = Unit
     fun removeDownload(track: TrackUi) = Unit
+    fun setDownloadQuality(quality: DownloadQualityUi) = Unit
+    fun setDownloadWifiOnly(wifiOnly: Boolean) = Unit
     fun setThemeMode(mode: ThemeModeUi)
     fun setOfflineMode(enabled: Boolean)
     fun clearOfflineCache()

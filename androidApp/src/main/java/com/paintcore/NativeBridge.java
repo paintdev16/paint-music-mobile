@@ -44,6 +44,8 @@ public final class NativeBridge {
 
     public static native String nativePublicHomeFeed(long handle);
 
+    public static native String nativePublicHomeFeedRich(long handle);
+
     public static native String nativeAlbum(long handle, String browseId);
 
     public static native String nativeArtist(long handle, String browseId);
@@ -152,6 +154,19 @@ public final class NativeBridge {
 
     public static native String nativeAuthenticatedHomeFeed(long handle);
 
+    public static native String nativeAuthenticatedHomeFeedFiltered(
+            long handle,
+            String params,
+            String mode,
+            boolean forceRefresh,
+            long seed
+    );
+
+    public static native String nativeAuthenticatedHomeFeedNextPage(
+            long handle,
+            String continuation
+    );
+
     public static native String nativeFavoriteTracks(long handle, String continuation);
 
     public static native String nativeSetFavorite(long handle, String videoId, boolean saved);
@@ -217,6 +232,30 @@ public final class NativeBridge {
     public static native String nativeGetLyricOffset(long handle, String videoId);
 
     public static native String nativeOpenOfflineStore(long handle, String directory, long maxBytes);
+
+    public static native String nativeEnqueueDownload(
+            long handle,
+            String mediaId,
+            String url,
+            String title,
+            String quality,
+            boolean allowOpus,
+            boolean automatic
+    );
+
+    public static native String nativePauseDownload(long handle, String mediaId);
+
+    public static native String nativeResumeDownload(long handle, String mediaId);
+
+    public static native String nativeCancelDownload(long handle, String mediaId);
+
+    public static native String nativeRetryDownload(long handle, String mediaId);
+
+    public static native String nativeRemoveDownload(long handle, String mediaId);
+
+    public static native String nativeDownloadsSnapshot(long handle);
+
+    public static native String nativePollDownloadEvents(long handle);
 
     public static native String nativeListOfflineMedia(long handle);
 

@@ -107,6 +107,9 @@ data class HomeFeedUi(
     val sections: List<HomeSectionUi> = emptyList(),
     val source: HomeFeedSource = HomeFeedSource.GENERATED_LOCAL,
     val hasMore: Boolean = false,
+    val chips: List<HomeChipUi> = emptyList(),
+    val continuation: String? = null,
+    val stale: Boolean = false,
 ) {
     val isEmpty: Boolean
         get() = sections.isEmpty() && tracks.isEmpty() && playlists.isEmpty() && albums.isEmpty()

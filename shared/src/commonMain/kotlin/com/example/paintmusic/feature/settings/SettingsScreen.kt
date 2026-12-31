@@ -20,6 +20,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,6 +54,8 @@ import com.example.paintmusic.core.bridge.CatalogGateway
 import com.example.paintmusic.core.model.AppSettingsUiState
 import com.example.paintmusic.core.model.AuthStatusUi
 import com.example.paintmusic.core.model.AuthUiState
+import com.example.paintmusic.core.model.DownloadQualityUi
+import com.example.paintmusic.core.model.DownloadsUiState
 import com.example.paintmusic.core.model.OfflineStorageUiState
 import com.example.paintmusic.core.model.PlaybackUiState
 import com.example.paintmusic.core.model.ThemeModeUi
@@ -84,6 +88,9 @@ fun SettingsScreen(
     onOpenInstallPermissionSettings: () -> Unit = {},
     onOpenUpdateReleasePage: () -> Unit = {},
     onOpenSearch: (() -> Unit)? = null,
+    downloadsState: DownloadsUiState = DownloadsUiState(),
+    onSelectDownloadQuality: (DownloadQualityUi) -> Unit = {},
+    onToggleDownloadWifiOnly: (Boolean) -> Unit = {},
 ) {
     LaunchedEffect(Unit) { onRefreshStorage() }
     val listState = rememberLazyListState()
@@ -129,7 +136,14 @@ fun SettingsScreen(
             }
             item(key = "device") {
                 SectionTitle("En este dispositivo", busy = appSettings.offline.isBusy)
-                DeviceSettings(appSettings.offline, onToggleOfflineMode, onClearOfflineCache)
+                DeviceSettings(
+                    offline = appSettings.offline,
+                    downloads = downloadsState,
+                    onToggleOffline = onToggleOfflineMode,
+                    onClearCache = onClearOfflineCache,
+                    onSelectDownloadQuality = onSelectDownloadQuality,
+                    onToggleDownloadWifiOnly = onToggleDownloadWifiOnly,
+                )
             }
             item(key = "playback") {
                 SectionTitle("Reproducción")
@@ -263,16 +277,24 @@ private fun AccountRow(auth: AuthUiState, onSignIn: () -> Unit, onSignOut: () ->
 @Composable
 private fun DeviceSettings(
     offline: OfflineStorageUiState,
+    downloads: DownloadsUiState,
     onToggleOffline: (Boolean) -> Unit,
     onClearCache: () -> Unit,
+    onSelectDownloadQuality: (DownloadQualityUi) -> Unit,
+    onToggleDownloadWifiOnly: (Boolean) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val enabled = offline.isSupported && !offline.isBusy
+    var qualityMenuExpanded by remember { mutableStateOf(false) }
     val offlineHint = when {
         !offline.isSupported -> "No disponible en este dispositivo"
         offline.offlineModeEnabled -> "Desactívalo para abrir archivos locales"
         else -> "Reproduce solo tus descargas"
     }
+    val audioSubtitle = downloads.availableBytes?.let { free ->
+        "Descargas y archivos locales · ${formatByteSize(free)} libres"
+    } ?: "Descargas y archivos locales"
+
     Surface(color = colors.surfaceContainerLow, shape = RoundedCornerShape(20.dp)) {
         Column {
             DeviceRow(
@@ -288,11 +310,52 @@ private fun DeviceSettings(
             ) {
                 Switch(checked = offline.offlineModeEnabled, onCheckedChange = null, enabled = enabled)
             }
+            if (downloads.isSupported) {
+                DeviceDivider()
+                DeviceRow(
+                    icon = PaintIcons.Download,
+                    title = "Calidad de descarga",
+                    subtitle = "Preferida para nuevas descargas",
+                ) {
+                    Box {
+                        TextButton(onClick = { qualityMenuExpanded = true }) {
+                            Text(downloads.quality.label)
+                        }
+                        DropdownMenu(
+                            expanded = qualityMenuExpanded,
+                            onDismissRequest = { qualityMenuExpanded = false },
+                        ) {
+                            DownloadQualityUi.entries.forEach { quality ->
+                                DropdownMenuItem(
+                                    text = { Text(quality.label) },
+                                    onClick = {
+                                        qualityMenuExpanded = false
+                                        onSelectDownloadQuality(quality)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                DeviceDivider()
+                DeviceRow(
+                    icon = PaintIcons.Infinity,
+                    title = "Descargar solo con Wi-Fi",
+                    subtitle = "Pausa las descargas al usar datos móviles",
+                    modifier = Modifier.toggleable(
+                        value = downloads.wifiOnly,
+                        role = Role.Switch,
+                        onValueChange = onToggleDownloadWifiOnly,
+                    ),
+                ) {
+                    Switch(checked = downloads.wifiOnly, onCheckedChange = null)
+                }
+            }
             DeviceDivider()
             DeviceRow(
                 icon = PaintIcons.MusicNote,
                 title = "Audio",
-                subtitle = "Descargas y archivos locales",
+                subtitle = audioSubtitle,
             ) {
                 Text(formatByteSize(offline.audioBytes), style = MaterialTheme.typography.labelLarge)
             }

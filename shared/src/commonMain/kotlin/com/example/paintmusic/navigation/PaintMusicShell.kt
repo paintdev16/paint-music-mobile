@@ -137,6 +137,7 @@ fun PaintMusicShell(
     val favoriteIds by catalog.favoriteTrackIds.collectAsState()
     val authState = authController?.state?.collectAsState()?.value ?: AuthUiState()
     val appSettingsState by appSettingsController.state.collectAsState()
+    val downloadsState by appSettingsController.downloads.collectAsState()
 
     var activeTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     val detailStack = remember { mutableStateListOf<DetailRoute>() }
@@ -486,6 +487,7 @@ fun PaintMusicShell(
                                 onOpenArtist = { detailStack.add(DetailRoute.Artist(it)) },
                                 authState = authState,
                                 offlineState = appSettingsState.offline,
+                                downloadsState = downloadsState,
                                 sessionHistoryTracks = sessionHistory,
                                 onSignIn = { authController?.requestSignIn() },
                                 onSignOut = {
@@ -494,6 +496,12 @@ fun PaintMusicShell(
                                 },
                                 onOpenLocalAudio = onOpenLocalAudio,
                                 onRefreshStorage = appSettingsController::refreshStorage,
+                                onPauseDownload = appSettingsController::pauseDownload,
+                                onResumeDownload = appSettingsController::resumeDownload,
+                                onRetryDownload = appSettingsController::retryDownload,
+                                onCancelDownload = appSettingsController::cancelDownload,
+                                onPauseAllDownloads = appSettingsController::pauseAllDownloads,
+                                onResumeAllDownloads = appSettingsController::resumeAllDownloads,
                             )
                         }
 
@@ -536,6 +544,9 @@ fun PaintMusicShell(
                             onOpenInstallPermissionSettings = appSettingsController::openInstallPermissionSettings,
                             onOpenUpdateReleasePage = appSettingsController::openUpdateReleasePage,
                             onOpenSearch = ::openSearch,
+                            downloadsState = downloadsState,
+                            onSelectDownloadQuality = appSettingsController::setDownloadQuality,
+                            onToggleDownloadWifiOnly = appSettingsController::setDownloadWifiOnly,
                         )
                     }
                 }

@@ -5,28 +5,109 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+val skipNativeBuild = providers.gradleProperty("skipNativeBuild")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+    .get()
+val useLockedCargo = providers.environmentVariable("CI")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+    .get()
+val runLocalRustTasks = !skipNativeBuild && !useLockedCargo
+val runPlaybackRustTasks = !skipNativeBuild
+val jniLibsDir = layout.projectDirectory.dir("src/main/jniLibs")
+
+val playbackCrateDir = rootProject.file("rust-bridge/playback")
 val playbackOutput = layout.buildDirectory.dir("native/playback")
 val compilePlaybackNative = tasks.register<Exec>("compilePlaybackNative") {
     group = "build"
-    description = "Genera libpaint_core_playback para Android arm64 con cargo-ndk."
-    workingDir(rootProject.file("rust-bridge/playback"))
-    commandLine(
+    description = "Genera libpaint_core_playback.so para Android arm64 con cargo-ndk."
+    enabled = runPlaybackRustTasks
+    workingDir(playbackCrateDir)
+    inputs.dir(File(playbackCrateDir, "src"))
+    inputs.file(File(playbackCrateDir, "Cargo.toml"))
+    inputs.file(File(playbackCrateDir, "Cargo.lock"))
+    outputs.dir(playbackOutput)
+    val args = mutableListOf(
         "cargo", "ndk", "-t", "arm64-v8a", "-P", "26",
         "-o", playbackOutput.get().asFile.absolutePath,
-        "build", "--release", "--locked",
+        "build", "--release",
     )
+    if (useLockedCargo) args.add("--locked")
+    commandLine(args)
 }
 
-// cargo-ndk also exports the dependency libpaint_core.so. Keep the standalone SDK build.
+// cargo-ndk también exporta libpaint_core.so como dependencia; copiamos solo libpaint_core_playback.so.
 val buildPlaybackNative = tasks.register<Copy>("buildPlaybackNative") {
     group = "build"
+    enabled = runPlaybackRustTasks
     dependsOn(compilePlaybackNative)
     from(playbackOutput) { include("arm64-v8a/libpaint_core_playback.so") }
-    into(layout.projectDirectory.dir("src/main/jniLibs"))
+    into(jniLibsDir)
 }
 
-tasks.matching { it.name.endsWith("JniLibFolders") }.configureEach {
-    mustRunAfter(buildPlaybackNative)
+val androidBridgeCrateDir = rootProject.file("rust-bridge")
+val androidBridgeOutput = layout.buildDirectory.dir("native/android_bridge")
+val compileCoreAndroidNative = tasks.register<Exec>("compileCoreAndroidNative") {
+    group = "build"
+    description = "Genera libpaint_core_android.so para Android arm64 con cargo-ndk."
+    enabled = runLocalRustTasks
+    workingDir(androidBridgeCrateDir)
+    inputs.dir(File(androidBridgeCrateDir, "src"))
+    inputs.file(File(androidBridgeCrateDir, "Cargo.toml"))
+    inputs.file(File(androidBridgeCrateDir, "Cargo.lock"))
+    outputs.dir(androidBridgeOutput)
+    val args = mutableListOf(
+        "cargo", "ndk", "-t", "arm64-v8a", "-P", "24",
+        "-o", androidBridgeOutput.get().asFile.absolutePath,
+        "build", "--release",
+    )
+    if (useLockedCargo) args.add("--locked")
+    commandLine(args)
+}
+
+val syncCoreAndroidNative = tasks.register<Copy>("syncCoreAndroidNative") {
+    group = "build"
+    enabled = runLocalRustTasks
+    dependsOn(compileCoreAndroidNative)
+    from(androidBridgeOutput) { include("arm64-v8a/libpaint_core_android.so") }
+    into(jniLibsDir)
+}
+
+val localPaintCoreDir = sequenceOf(
+    rootProject.file("_paint-core"),
+    rootProject.file("../paint-core"),
+    File("D:/PROGRAMACION/RUST/paint-core"),
+).firstOrNull { File(it, "Cargo.toml").isFile }
+val coreNativeOutput = layout.buildDirectory.dir("native/core")
+val compileCoreNative = tasks.register<Exec>("compileCoreNative") {
+    group = "build"
+    description = "Genera libpaint_core.so para Android arm64 desde el checkout local de paint-core si existe."
+    enabled = runLocalRustTasks && localPaintCoreDir != null
+    if (localPaintCoreDir != null) {
+        workingDir(localPaintCoreDir)
+        inputs.dir(File(localPaintCoreDir, "src"))
+        inputs.file(File(localPaintCoreDir, "Cargo.toml"))
+        inputs.file(File(localPaintCoreDir, "Cargo.lock"))
+        outputs.dir(coreNativeOutput)
+        commandLine(
+            "cargo", "ndk", "-t", "arm64-v8a", "-P", "26",
+            "-o", coreNativeOutput.get().asFile.absolutePath,
+            "build", "--release", "--features", "native-youtube", "--lib",
+        )
+    }
+}
+
+val syncCoreNative = tasks.register<Copy>("syncCoreNative") {
+    group = "build"
+    enabled = runLocalRustTasks && localPaintCoreDir != null
+    dependsOn(compileCoreNative)
+    from(coreNativeOutput) { include("arm64-v8a/libpaint_core.so") }
+    into(jniLibsDir)
+}
+
+tasks.matching { it.name == "mergeDebugJniLibFolders" || it.name == "mergeReleaseJniLibFolders" }.configureEach {
+    dependsOn(buildPlaybackNative, syncCoreAndroidNative, syncCoreNative)
 }
 
 kotlin {
@@ -39,6 +120,7 @@ dependencies {
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.splashscreen)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
@@ -88,6 +170,9 @@ android {
         versionCode = releaseVersionCode
         versionName = releaseVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
     signingConfigs {
         if (hasReleaseSigning) {

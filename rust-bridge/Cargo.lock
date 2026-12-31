@@ -595,7 +595,7 @@ dependencies = [
 [[package]]
 name = "paint-core"
 version = "0.1.0"
-source = "git+https://github.com/paintdev16/paint-core.git?rev=65474dbefe82fc3e6e667e34e345b341ed3b5bd5#65474dbefe82fc3e6e667e34e345b341ed3b5bd5"
+source = "git+https://github.com/paintdev16/paint-core.git?rev=ca93aa842df8c99b7b53c035fbe38be609e2536a#ca93aa842df8c99b7b53c035fbe38be609e2536a"
 dependencies = [
  "base64 0.22.1",
  "flate2",

@@ -320,47 +320,23 @@ fn runtime() -> Option<&'static Runtime> {
         .ok()
 }
 
-// Independent from the active audio session. Kotlin serializes store operations on IO.
+// Las descargas ahora viven exclusivamente en `DownloadManager` (`libpaint_core.so`).
+// Se conserva el símbolo JNI únicamente para evitar UnsatisfiedLinkError ante invocaciones antiguas.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_example_paintmusic_bridge_PaintCorePlaybackNative_offlineMedia(
-    mut env: JNIEnv<'_>,
+    env: JNIEnv<'_>,
     _receiver: JObject<'_>,
-    directory: JString<'_>,
-    limit: jlong,
-    action: JString<'_>,
-    media_id: JString<'_>,
+    _directory: JString<'_>,
+    _limit: jlong,
+    _action: JString<'_>,
+    _media_id: JString<'_>,
 ) -> jstring {
-    let result = (|| -> Result<_, String> {
-        let directory = env.get_string(&directory).map(String::from).map_err(|e| e.to_string())?;
-        let action = env.get_string(&action).map(String::from).map_err(|e| e.to_string())?;
-        let id = env.get_string(&media_id).map(String::from).map_err(|e| e.to_string())?;
-        let limit = usize::try_from(limit).ok().and_then(std::num::NonZeroUsize::new)
-            .ok_or("invalid limit")?;
-        let store = paint_core::OfflineMediaStore::open(directory, limit).map_err(|e| e.to_string())?;
-        match action.as_str() {
-            "download" if paint_core::is_youtube_video_id(&id) => {
-                if store.path_for(&id).is_none() {
-                    let rt = Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-                    rt.block_on(store.download_youtube_music(&id)).map_err(|e| e.to_string())?;
-                }
-                let path = store.path_for(&id).ok_or("incomplete")?;
-                Ok(json!({"path": path}))
-            }
-            "remove" => {
-                store.remove(&id).map_err(|e| e.to_string())?;
-                Ok(json!({}))
-            }
-            "list" => {
-                let paths: HashMap<_, _> = store.list().into_iter().filter_map(|item| {
-                    store.path_for(&item.media_id).map(|path| (item.media_id, path))
-                }).collect();
-                Ok(json!({"paths": paths}))
-            }
-            _ => Err("invalid request".into()),
-        }
-    })();
-    let response = result.unwrap_or_else(|error| json!({"error": error}));
-    env.new_string(response.to_string()).map(|s| s.into_raw()).unwrap_or(ptr::null_mut())
+    let response = json!({
+        "error": "Las descargas fueron migradas a DownloadManager en libpaint_core.so"
+    });
+    env.new_string(response.to_string())
+        .map(|s| s.into_raw())
+        .unwrap_or(ptr::null_mut())
 }
 
 fn initialize_context(env: &JNIEnv<'_>, application: &JObject<'_>) -> bool {

@@ -29,6 +29,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,10 +53,15 @@ import com.example.paintmusic.core.model.AlbumUi
 import com.example.paintmusic.core.model.ArtistUi
 import com.example.paintmusic.core.model.AuthStatusUi
 import com.example.paintmusic.core.model.AuthUiState
+import com.example.paintmusic.core.model.DownloadItemUi
+import com.example.paintmusic.core.model.DownloadStatusUi
+import com.example.paintmusic.core.model.DownloadsUiState
 import com.example.paintmusic.core.model.OfflineStorageUiState
 import com.example.paintmusic.core.model.PlaylistUi
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.model.formatByteSize
+import com.example.paintmusic.core.model.formatDownloadEta
+import com.example.paintmusic.core.model.formatDownloadSpeed
 import com.example.paintmusic.core.ui.ArtworkCover
 import com.example.paintmusic.core.ui.PaintIcons
 import com.example.paintmusic.core.ui.TrackArtwork
@@ -553,6 +559,183 @@ internal fun LibrarySortRow(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DownloadQueueCard(
+    downloads: DownloadsUiState,
+    onPause: (String) -> Unit,
+    onResume: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    onCancel: (String) -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val queue = downloads.queueItems
+    if (queue.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (downloads.waitingForWifi) "Esperando Wi-Fi" else "Cola de descargas",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = buildString {
+                            if (downloads.activeCount > 0) append("${downloads.activeCount} activas")
+                            if (downloads.pausedCount > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append("${downloads.pausedCount} en pausa")
+                            }
+                            if (downloads.failedCount > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append("${downloads.failedCount} con error")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                if (downloads.activeCount > 0) {
+                    TextButton(onClick = onPauseAll) { Text("Pausar todo") }
+                } else if (downloads.pausedCount > 0 || downloads.failedCount > 0) {
+                    TextButton(onClick = onResumeAll) { Text("Reanudar") }
+                }
+            }
+
+            queue.forEach { item ->
+                DownloadQueueRow(
+                    item = item,
+                    onPause = { onPause(item.mediaId) },
+                    onResume = { onResume(item.mediaId) },
+                    onRetry = { onRetry(item.mediaId) },
+                    onCancel = { onCancel(item.mediaId) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadQueueRow(
+    item: DownloadItemUi,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val statusDetail = when (item.status) {
+        DownloadStatusUi.DOWNLOADING -> buildString {
+            val pct = item.progressFraction?.let { "${(it * 100).toInt()}%" }
+            if (pct != null) append(pct)
+            val speed = formatDownloadSpeed(item.speedBytesPerSec)
+            if (speed.isNotEmpty()) {
+                if (isNotEmpty()) append(" · ")
+                append(speed)
+            }
+            val eta = formatDownloadEta(item.etaSeconds)
+            if (eta.isNotEmpty()) {
+                if (isNotEmpty()) append(" · ")
+                append(eta)
+            }
+            if (isEmpty()) append("Descargando…")
+        }
+        DownloadStatusUi.FAILED -> item.errorMessage?.takeIf(String::isNotBlank) ?: "Error al descargar"
+        DownloadStatusUi.PAUSED -> if (item.downloadedBytes > 0L) {
+            "En pausa · ${formatByteSize(item.downloadedBytes)}"
+        } else {
+            "En pausa"
+        }
+        else -> item.status.label
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = statusDetail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (item.status == DownloadStatusUi.FAILED) colors.error else colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            when (item.status) {
+                DownloadStatusUi.QUEUED,
+                DownloadStatusUi.RESOLVING,
+                DownloadStatusUi.DOWNLOADING,
+                DownloadStatusUi.RETRYING,
+                DownloadStatusUi.VERIFYING,
+                -> {
+                    IconButton(onClick = onPause) {
+                        Icon(PaintIcons.Pause, contentDescription = "Pausar", modifier = Modifier.size(18.dp))
+                    }
+                }
+                DownloadStatusUi.PAUSED -> {
+                    IconButton(onClick = onResume) {
+                        Icon(PaintIcons.Play, contentDescription = "Reanudar", modifier = Modifier.size(18.dp))
+                    }
+                }
+                DownloadStatusUi.FAILED -> {
+                    IconButton(onClick = onRetry) {
+                        Icon(PaintIcons.Refresh, contentDescription = "Reintentar", modifier = Modifier.size(18.dp))
+                    }
+                }
+                else -> Unit
+            }
+
+            IconButton(onClick = onCancel) {
+                Icon(PaintIcons.Close, contentDescription = "Cancelar", modifier = Modifier.size(18.dp))
+            }
+        }
+
+        if (item.status.isActive) {
+            val progress = item.progressFraction
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)),
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)),
+                )
             }
         }
     }

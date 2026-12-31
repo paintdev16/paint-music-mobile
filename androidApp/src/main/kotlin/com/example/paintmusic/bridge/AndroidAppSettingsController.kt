@@ -6,11 +6,16 @@ import com.example.paintmusic.auth.AndroidUserSourcesStore
 import com.example.paintmusic.auth.StoredUserSources
 import com.example.paintmusic.core.bridge.AppSettingsController
 import com.example.paintmusic.core.model.AppSettingsUiState
+import com.example.paintmusic.core.model.DownloadPauseReason
+import com.example.paintmusic.core.model.DownloadQualityUi
+import com.example.paintmusic.core.model.DownloadsUiState
 import com.example.paintmusic.core.model.OfflineStorageUiState
 import com.example.paintmusic.core.model.ThemeModeUi
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.model.UserSourceUi
 import com.example.paintmusic.core.model.UserSourcesUiState
+import com.example.paintmusic.download.AndroidDownloadController
+import com.example.paintmusic.download.DownloadRecoveryOutcome
 import com.paintcore.PaintCoreSdk
 import com.paintcore.UserSourceEntry
 import kotlinx.coroutines.CancellationException
@@ -58,58 +63,48 @@ internal class AndroidAppSettingsController(
         scope = scope,
         onMessage = { messages.tryEmit(it) },
     )
-    @Volatile private var verifiedPaths = emptyMap<String, String>()
+    private val downloadController = AndroidDownloadController(
+        context = appContext,
+        sdk = sdk,
+        library = library,
+        scope = scope,
+        offlineDir = offlineDir,
+        maxOfflineBytes = MAX_OFFLINE_BYTES,
+        isOfflineMode = { state.value.offline.offlineModeEnabled },
+        onMessage = { messages.tryEmit(it) },
+        onStoreChanged = { publishStorage() },
+    )
+    override val downloads: StateFlow<DownloadsUiState> = downloadController.state
 
-    fun downloadPath(track: TrackUi): String? = verifiedPaths[track.id]
+    fun downloadPath(track: TrackUi): String? = downloadController.pathFor(track.id)
 
-    private fun media(action: String, id: String = ""): JSONObject {
-        val result = JSONObject(PaintCorePlaybackNative.offlineMedia(
-            offlineDir.absolutePath, MAX_OFFLINE_BYTES, action, id,
-        ))
-        check(!result.has("error")) { result.optString("error") }
-        return result
-    }
+    override fun download(track: TrackUi) = downloadController.enqueue(track)
 
-    override fun download(track: TrackUi) = changeDownload(track, save = true)
+    override fun downloadTracks(tracks: List<TrackUi>) = downloadController.enqueueAll(tracks)
 
-    override fun removeDownload(track: TrackUi) = changeDownload(track, save = false)
+    override fun pauseDownload(mediaId: String) = downloadController.pause(mediaId)
 
-    private fun changeDownload(track: TrackUi, save: Boolean) {
-        val offline = state.value.offline
-        if (!offline.isSupported || !isYoutubeVideoId(track.id)) return
-        if (offline.isBusy || offline.offlineModeEnabled) {
-            messages.tryEmit(if (offline.isBusy) "Espera a que termine la operación." else "Desactiva el modo sin conexión.")
-            return
-        }
-        _state.update { it.copy(offline = it.offline.copy(isBusy = true, pendingDownloadId = track.id)) }
-        scope.launch {
-            try {
-                storageLock.withLock {
-                    withContext(Dispatchers.IO) {
-                        verifiedPaths = if (save) {
-                            verifiedPaths + (track.id to media("download", track.id).getString("path"))
-                        } else {
-                            media("remove", track.id)
-                            verifiedPaths - track.id
-                        }
-                        library.setDownloaded(track, save)
-                    }
-                    publishStorage()
-                }
-                messages.tryEmit(if (save) "Disponible en Biblioteca · Descargas" else "Descarga eliminada")
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                messages.tryEmit(when {
-                    !save -> "No se pudo eliminar la descarga."
-                    error.message?.contains("espacio") == true -> "No hay espacio suficiente para descargar la pista."
-                    else -> "No se pudo descargar esta pista. Comprueba la conexión y la disponibilidad del audio."
-                })
-            } finally {
-                _state.update { it.copy(offline = it.offline.copy(isBusy = false, pendingDownloadId = null)) }
-            }
-        }
-    }
+    override fun resumeDownload(mediaId: String) = downloadController.resume(mediaId)
+
+    override fun cancelDownload(mediaId: String) = downloadController.cancel(mediaId)
+
+    override fun retryDownload(mediaId: String) = downloadController.retry(mediaId)
+
+    override fun pauseAllDownloads() = downloadController.pauseAll(DownloadPauseReason.MANUAL)
+
+    fun pauseAllDownloadsBySystem() = downloadController.pauseAll(DownloadPauseReason.SYSTEM)
+
+    suspend fun recoverPendingDownloads(): DownloadRecoveryOutcome = downloadController.recoverEligible()
+
+    override fun resumeAllDownloads() = downloadController.resumeAll()
+
+    override fun cancelAllDownloads() = downloadController.cancelAll()
+
+    override fun removeDownload(track: TrackUi) = downloadController.remove(track)
+
+    override fun setDownloadQuality(quality: DownloadQualityUi) = downloadController.setQuality(quality)
+
+    override fun setDownloadWifiOnly(wifiOnly: Boolean) = downloadController.setWifiOnly(wifiOnly)
 
     private val _state = MutableStateFlow(
         AppSettingsUiState(
@@ -118,7 +113,7 @@ internal class AndroidAppSettingsController(
                 offlineModeEnabled = false,
                 cachedBytes = 0L,
                 offlineTracks = emptyList(),
-                isSupported = sdk != null && PaintCorePlaybackNative.isAvailable,
+                isSupported = sdk != null,
                 isBusy = false,
             ),
             userSources = UserSourcesUiState(
@@ -184,9 +179,11 @@ internal class AndroidAppSettingsController(
                     if (!offlineDir.exists()) offlineDir.mkdirs()
                 }
                 if (enabled) {
+                    downloadController.onOfflineModeChanged(true)
                     instance.openOfflinePlayer(offlineDir.absolutePath, MAX_OFFLINE_BYTES)
                 } else {
                     instance.openPlayer()
+                    downloadController.onOfflineModeChanged(false)
                 }
                 true
             } catch (cancelled: CancellationException) {
@@ -235,25 +232,17 @@ internal class AndroidAppSettingsController(
         scope.launch {
             storageLock.withLock {
                 if (state.value.offline.isSupported) {
-                    try {
-                        verifiedPaths = withContext(Dispatchers.IO) {
-                            val paths = media("list").getJSONObject("paths")
-                            paths.keys().asSequence().associateWith { paths.getString(it) }
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        Log.w(TAG, "No se pudo verificar el índice de descargas", error)
-                        messages.tryEmit("No se pudieron verificar las descargas.")
-                    }
+                    downloadController.refreshFromCore()
+                } else {
+                    publishStorage()
                 }
-                publishStorage()
             }
         }
     }
 
     private suspend fun publishStorage() {
         val local = localTracksProvider().filter { it.id.startsWith("local-") }
+        val verifiedPaths = downloadController.verifiedPaths()
         val (audioBytes, imageBytes, tracks) = withContext(Dispatchers.IO) {
             val audio = AndroidLocalAudio(appContext)
             val available = (library.downloadedTracks() + local).distinctBy { it.id }

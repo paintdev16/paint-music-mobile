@@ -50,10 +50,55 @@ internal class HomeState(
         private set
     var hasLoadedOnce by mutableStateOf(false)
         private set
+    var loadingMore by mutableStateOf(false)
+        private set
+    private var nextPageToken by mutableStateOf<String?>(null)
+    private var modeReloadPending = false
+    private val seenContinuations = mutableSetOf<String>()
+
+    val hasMorePages: Boolean get() = !nextPageToken.isNullOrBlank()
 
     fun setMode(mode: HomeFeedCompositionMode) {
         if (compositionMode == mode) return
         compositionMode = mode
+        val loaded = status as? HomeUiStatus.Loaded
+        if (loaded != null && loaded.feed.source == HomeFeedSource.OFFICIAL_ACCOUNT) {
+            modeReloadPending = true
+            refreshing = true
+            refreshError = null
+            request++
+        }
+    }
+
+    suspend fun loadMore(catalog: CatalogGateway) {
+        val token = nextPageToken?.takeIf(String::isNotBlank) ?: return
+        val currentLoaded = status as? HomeUiStatus.Loaded ?: return
+        if (loadingMore || refreshing || !seenContinuations.add(token)) return
+        val generation = request
+        loadingMore = true
+        try {
+            val next = catalog.loadNextHomeFeedPage(token)
+            if (generation != request || next == null) return
+            val existingIds = currentLoaded.feed.sections.mapTo(mutableSetOf()) { it.id }
+            val newSections = next.sections.filterNot { it.id in existingIds }
+            val updatedFeed = currentLoaded.feed.copy(
+                tracks = (currentLoaded.feed.tracks + next.tracks).distinctBy { it.id },
+                playlists = (currentLoaded.feed.playlists + next.playlists).distinctBy { it.id },
+                albums = (currentLoaded.feed.albums + next.albums).distinctBy { it.id },
+                sections = currentLoaded.feed.sections + newSections,
+                continuation = next.continuation,
+                hasMore = next.hasMore && !next.continuation.isNullOrBlank(),
+            )
+            nextPageToken = next.continuation?.takeUnless { it in seenContinuations }
+            status = HomeUiStatus.Loaded(updatedFeed)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Conservamos el contenido actual si falla una página adicional.
+            nextPageToken = null
+        } finally {
+            loadingMore = false
+        }
     }
 
     fun clearRefreshError() {
@@ -107,6 +152,8 @@ internal class HomeState(
         onError: (String) -> Unit,
     ) {
         val isRefresh = refreshing
+        val isModeReload = modeReloadPending
+        modeReloadPending = false
         val loadFeed = status !is HomeUiStatus.Loaded || isRefresh
         val personal = chipId == (catalog.homeChips.firstOrNull()?.id ?: "mood-all")
         val generation = request
@@ -123,7 +170,24 @@ internal class HomeState(
         if (!loadFeed) return
 
         try {
-            val feed = catalog.loadHomeFeedAsync(chipId, forceRefresh = isRefresh)
+            val nextSeed = if (isRefresh && !isModeReload && hasLoadedOnce && compositionMode == HomeFeedCompositionMode.PERSONALIZED) {
+                (refreshCycle + 1).toLong()
+            } else {
+                refreshCycle.toLong()
+            }
+            val feed = if (catalog.supportsServerHomeComposition) {
+                catalog.loadComposedHomeFeedAsync(
+                    chipId = chipId,
+                    forceRefresh = isRefresh && !isModeReload,
+                    mode = compositionMode,
+                    seed = nextSeed,
+                )
+            } else {
+                catalog.loadHomeFeedAsync(
+                    chipId = chipId,
+                    forceRefresh = isRefresh && !isModeReload,
+                )
+            }
             // Evita aplicar respuestas obsoletas si el usuario lanzó otra petición o cambió de pestaña.
             if (generation != request) return
             if (feed.isEmpty) {
@@ -153,9 +217,11 @@ internal class HomeState(
                 )
             }
 
-            if (isRefresh && hasLoadedOnce && compositionMode == HomeFeedCompositionMode.PERSONALIZED) {
+            if (isRefresh && !isModeReload && hasLoadedOnce && compositionMode == HomeFeedCompositionMode.PERSONALIZED) {
                 refreshCycle++
             }
+            seenContinuations.clear()
+            nextPageToken = feed.continuation
             hasLoadedOnce = true
             refreshError = null
             status = HomeUiStatus.Loaded(
@@ -231,13 +297,14 @@ internal fun rememberHomeState(
     current: TrackUi?,
     onError: (String) -> Unit,
 ): HomeState {
-    val defaultChip = catalog.homeChips.firstOrNull()?.id ?: "mood-all"
+    val chips = catalog.homeChipsFlow?.collectAsState()?.value ?: catalog.homeChips
+    val defaultChip = chips.firstOrNull()?.id ?: "mood-all"
     var chip by rememberSaveable { mutableStateOf(defaultChip) }
     var compositionModeName by rememberSaveable { mutableStateOf(HomeFeedCompositionMode.PERSONALIZED.name) }
     val compositionMode = HomeFeedCompositionMode.entries
         .firstOrNull { it.name == compositionModeName }
         ?: HomeFeedCompositionMode.PERSONALIZED
-    val selected = chip.takeIf { id -> catalog.homeChips.any { it.id == id } } ?: defaultChip
+    val selected = chip.takeIf { id -> chips.any { it.id == id } } ?: defaultChip
     val session by catalog.homeRefreshTrigger.collectAsState()
     val cache = remember(catalog, session) { mutableStateMapOf<String, HomeState>() }
 

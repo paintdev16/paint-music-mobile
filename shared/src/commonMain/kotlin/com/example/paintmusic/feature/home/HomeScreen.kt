@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,11 +12,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +31,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -74,7 +80,8 @@ internal fun HomeScreen(
     profileButton: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val chips = catalog.homeChips
+    val dynamicChips = catalog.homeChipsFlow?.collectAsState()?.value
+    val chips = dynamicChips ?: catalog.homeChips
     val defaultChipId = chips.firstOrNull()?.id ?: state.chipId
     val density = LocalDensity.current
     val searchBar = rememberTopAppBarState()
@@ -83,6 +90,19 @@ internal fun HomeScreen(
         state = searchBar,
         snapAnimationSpec = SearchBarSpring,
     )
+
+    LaunchedEffect(state.listState, state.hasMorePages, catalog) {
+        if (!state.hasMorePages) return@LaunchedEffect
+        snapshotFlow {
+            val layout = state.listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+            layout.totalItemsCount > 0 && lastVisible >= layout.totalItemsCount - 2
+        }.collect { nearBottom ->
+            if (nearBottom) {
+                state.loadMore(catalog)
+            }
+        }
+    }
 
     LaunchedEffect(state.chipId) {
         if (searchBar.heightOffset == 0f) return@LaunchedEffect
@@ -205,6 +225,20 @@ internal fun HomeScreen(
                                     onSeeAll = onOpenSection,
                                     onOpenUnknown = onOpenUnknown,
                                 )
+                            }
+
+                            if (state.loadingMore) {
+                                item(key = "home_loading_more") {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
+                                }
                             }
 
                             if (showModeToggle) {

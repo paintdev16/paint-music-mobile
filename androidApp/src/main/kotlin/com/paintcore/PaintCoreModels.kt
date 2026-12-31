@@ -187,6 +187,51 @@ data class PublicHomeFeed(val sections: List<PublicHomeSection>)
 
 data class PublicHomeSection(val title: String?, val items: List<CatalogItem>)
 
+data class HomeFeedChipModel(
+    val id: String,
+    val title: String,
+    val params: String?,
+    val browseId: String?,
+    val selected: Boolean,
+)
+
+data class HomeSectionNavigationModel(
+    val browseId: String?,
+    val params: String?,
+    val playlistId: String?,
+    val label: String?,
+)
+
+data class RichHomeItem(
+    val item: CatalogItem,
+    val subtitle: String?,
+    val creditsBrowseId: String?,
+    val radioAvailable: Boolean,
+)
+
+data class RichHomeSection(
+    val id: String,
+    val title: String?,
+    val subtitle: String?,
+    val thumbnail: Thumbnail?,
+    val own: Boolean,
+    val kind: String,
+    val presentation: String,
+    val itemsPerColumn: Int?,
+    val provenance: String,
+    val rawRenderer: String?,
+    val navigation: HomeSectionNavigationModel?,
+    val items: List<RichHomeItem>,
+)
+
+data class RichHomeFeed(
+    val chips: List<HomeFeedChipModel>,
+    val sections: List<RichHomeSection>,
+    val continuation: String?,
+    val compositionMode: String,
+    val stale: Boolean,
+)
+
 data class Album(
     val browseId: String,
     val title: String,
@@ -291,6 +336,12 @@ internal object PaintCoreJson {
     fun <T> decode(response: String, parse: (JSONObject) -> T): T =
         decodeEnvelope(response) { parse(it.getJSONObject("data")) }
 
+    fun <T> decodeArray(response: String, parse: (JSONObject) -> T): List<T> =
+        decodeEnvelope(response) { envelope ->
+            val values = envelope.optJSONArray("data") ?: return@decodeEnvelope emptyList()
+            List(values.length()) { index -> parse(values.getJSONObject(index)) }
+        }
+
     fun <T> decodeNullable(response: String, parse: (JSONObject) -> T): T? =
         decodeEnvelope(response) {
             if (it.get("data") == JSONObject.NULL) null else parse(it.getJSONObject("data"))
@@ -359,6 +410,63 @@ internal object PaintCoreJson {
                 items = section.objects("items", ::catalogItem),
             )
         },
+    )
+
+    fun richHomeFeed(value: JSONObject) = RichHomeFeed(
+        chips = if (value.has("chips") && !value.isNull("chips")) {
+            value.objects("chips") { chip ->
+                HomeFeedChipModel(
+                    id = chip.optString("id"),
+                    title = chip.optString("title"),
+                    params = chip.optStringOrNull("params"),
+                    browseId = chip.optStringOrNull("browseId"),
+                    selected = chip.optBoolean("selected", false),
+                )
+            }
+        } else {
+            emptyList()
+        },
+        sections = value.objects("sections") { section ->
+            val navObj = section.optJSONObject("navigation")
+            val navigation = navObj?.let { nav ->
+                HomeSectionNavigationModel(
+                    browseId = nav.optStringOrNull("browseId"),
+                    params = nav.optStringOrNull("params"),
+                    playlistId = nav.optStringOrNull("playlistId"),
+                    label = nav.optStringOrNull("label"),
+                )
+            }
+            val thumbObj = section.optJSONObject("thumbnail")
+            val thumb = thumbObj?.let(::thumbnail)
+            RichHomeSection(
+                id = section.optString("id"),
+                title = section.optStringOrNull("title"),
+                subtitle = section.optStringOrNull("subtitle"),
+                thumbnail = thumb,
+                own = section.optBoolean("own", false),
+                kind = section.optString("kind", "generic"),
+                presentation = section.optString("presentation", "horizontal_carousel"),
+                itemsPerColumn = if (section.has("itemsPerColumn") && !section.isNull("itemsPerColumn")) {
+                    section.optInt("itemsPerColumn").takeIf { it > 0 }
+                } else {
+                    null
+                },
+                provenance = section.optString("provenance", "official"),
+                rawRenderer = section.optStringOrNull("rawRenderer"),
+                navigation = navigation,
+                items = section.objects("items") { item ->
+                    RichHomeItem(
+                        item = catalogItem(item),
+                        subtitle = item.optStringOrNull("subtitle"),
+                        creditsBrowseId = item.optStringOrNull("creditsBrowseId"),
+                        radioAvailable = item.optBoolean("radioAvailable", false),
+                    )
+                },
+            )
+        },
+        continuation = value.optStringOrNull("continuation")?.takeIf(String::isNotBlank),
+        compositionMode = value.optString("compositionMode", "original"),
+        stale = value.optBoolean("stale", false),
     )
 
     fun album(value: JSONObject) = Album(
@@ -584,6 +692,8 @@ internal object PaintCoreJson {
         if (isNull(key)) null else read(key)
 
     private fun JSONObject.stringOrNull(key: String): String? = nullable(key, ::getString)
+    private fun JSONObject.optStringOrNull(key: String): String? =
+        if (!has(key) || isNull(key)) null else optString(key).takeIf(String::isNotEmpty)
     private fun JSONObject.longOrNull(key: String): Long? = nullable(key, ::getLong)
 
     private fun JSONObject.array(key: String): JSONArray? = nullable(key, ::getJSONArray)
@@ -681,7 +791,126 @@ internal object PaintCoreJson {
         val likes = if (value.isNull("likes")) null else value.optLong("likes")
         return WatchInfoModel(heatmap = heatmap, likes = likes)
     }
+
+    fun downloadItem(value: JSONObject): DownloadItemModel = DownloadItemModel(
+        mediaId = value.getString("media_id"),
+        title = value.optStringOrNull("title"),
+        state = DownloadStateModel.fromWire(value.optString("state")),
+        downloadedBytes = value.optLong("downloaded_bytes", 0L).coerceAtLeast(0L),
+        totalBytes = if (value.has("total_bytes") && !value.isNull("total_bytes")) {
+            value.optLong("total_bytes").takeIf { it >= 0L }
+        } else {
+            null
+        },
+        speedBytesPerSec = value.optLong("speed_bytes_per_sec", 0L).coerceAtLeast(0L),
+        etaSeconds = if (value.has("eta_seconds") && !value.isNull("eta_seconds")) {
+            value.optLong("eta_seconds").takeIf { it >= 0L }
+        } else {
+            null
+        },
+        attempts = value.optInt("attempts", 0).coerceAtLeast(0),
+        automatic = value.optBoolean("automatic", false),
+        contentType = value.optStringOrNull("content_type"),
+        errorKind = value.optStringOrNull("error_kind"),
+        errorMessage = value.optStringOrNull("error_message"),
+    )
+
+    fun downloadEvent(value: JSONObject): DownloadEventModel = when (value.optString("type")) {
+        "state_changed" -> DownloadEventModel.StateChanged(
+            mediaId = value.getString("media_id"),
+            state = DownloadStateModel.fromWire(value.optString("state")),
+        )
+        "progress" -> DownloadEventModel.Progress(
+            mediaId = value.getString("media_id"),
+            downloadedBytes = value.optLong("downloaded_bytes", 0L).coerceAtLeast(0L),
+            totalBytes = if (value.has("total_bytes") && !value.isNull("total_bytes")) {
+                value.optLong("total_bytes").takeIf { it >= 0L }
+            } else {
+                null
+            },
+            speedBytesPerSec = value.optLong("speed_bytes_per_sec", 0L).coerceAtLeast(0L),
+            etaSeconds = if (value.has("eta_seconds") && !value.isNull("eta_seconds")) {
+                value.optLong("eta_seconds").takeIf { it >= 0L }
+            } else {
+                null
+            },
+        )
+        "completed" -> DownloadEventModel.Completed(
+            mediaId = value.getString("media_id"),
+            bytes = value.optLong("bytes", 0L).coerceAtLeast(0L),
+        )
+        "failed" -> DownloadEventModel.Failed(
+            mediaId = value.getString("media_id"),
+            errorKind = value.optString("error_kind", "unknown"),
+            message = value.optString("message", "Error desconocido"),
+        )
+        "removed" -> DownloadEventModel.Removed(mediaId = value.getString("media_id"))
+        else -> DownloadEventModel.Unknown(value.optString("type"))
+    }
+
+    fun offlineMediaItem(value: JSONObject): OfflineMediaItemModel = OfflineMediaItemModel(
+        mediaId = value.getString("media_id"),
+        fileName = value.getString("file_name"),
+        bytes = value.optLong("bytes", 0L).coerceAtLeast(0L),
+        contentType = value.optStringOrNull("content_type"),
+        automatic = value.optBoolean("automatic", false),
+    )
 }
+
+enum class DownloadStateModel(internal val wireValue: String) {
+    Queued("queued"),
+    Resolving("resolving"),
+    Downloading("downloading"),
+    Paused("paused"),
+    Retrying("retrying"),
+    Verifying("verifying"),
+    Completed("completed"),
+    Failed("failed"),
+    Cancelled("cancelled");
+
+    companion object {
+        fun fromWire(raw: String?): DownloadStateModel =
+            values().firstOrNull { it.wireValue.equals(raw, ignoreCase = true) } ?: Queued
+    }
+}
+
+data class DownloadItemModel(
+    val mediaId: String,
+    val title: String?,
+    val state: DownloadStateModel,
+    val downloadedBytes: Long,
+    val totalBytes: Long?,
+    val speedBytesPerSec: Long,
+    val etaSeconds: Long?,
+    val attempts: Int,
+    val automatic: Boolean,
+    val contentType: String?,
+    val errorKind: String?,
+    val errorMessage: String?,
+)
+
+sealed interface DownloadEventModel {
+    data class StateChanged(val mediaId: String, val state: DownloadStateModel) : DownloadEventModel
+    data class Progress(
+        val mediaId: String,
+        val downloadedBytes: Long,
+        val totalBytes: Long?,
+        val speedBytesPerSec: Long,
+        val etaSeconds: Long?,
+    ) : DownloadEventModel
+    data class Completed(val mediaId: String, val bytes: Long) : DownloadEventModel
+    data class Failed(val mediaId: String, val errorKind: String, val message: String) : DownloadEventModel
+    data class Removed(val mediaId: String) : DownloadEventModel
+    data class Unknown(val type: String) : DownloadEventModel
+}
+
+data class OfflineMediaItemModel(
+    val mediaId: String,
+    val fileName: String,
+    val bytes: Long,
+    val contentType: String?,
+    val automatic: Boolean,
+)
 
 data class StreamQualityInfo(
     val codec: String,

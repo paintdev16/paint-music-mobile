@@ -155,6 +155,9 @@ class PaintCoreSdk(
     suspend fun publicHomeFeed() =
         catalog(PaintCoreJson::publicHomeFeed, NativeBridge::nativePublicHomeFeed)
 
+    suspend fun publicHomeFeedRich() =
+        catalog(PaintCoreJson::richHomeFeed, NativeBridge::nativePublicHomeFeedRich)
+
     suspend fun album(browseId: String) =
         catalog(PaintCoreJson::album) { NativeBridge.nativeAlbum(it, browseId) }
 
@@ -326,6 +329,20 @@ class PaintCoreSdk(
     suspend fun authenticatedHomeFeed() =
         catalog(PaintCoreJson::publicHomeFeed, NativeBridge::nativeAuthenticatedHomeFeed)
 
+    suspend fun authenticatedHomeFeedFiltered(
+        params: String? = null,
+        mode: String = "original",
+        forceRefresh: Boolean = false,
+        seed: Long = 0L,
+    ) = catalog(PaintCoreJson::richHomeFeed) {
+        NativeBridge.nativeAuthenticatedHomeFeedFiltered(it, params, mode, forceRefresh, seed)
+    }
+
+    suspend fun authenticatedHomeFeedNextPage(continuation: String) =
+        catalog(PaintCoreJson::richHomeFeed) {
+            NativeBridge.nativeAuthenticatedHomeFeedNextPage(it, continuation)
+        }
+
     suspend fun favoriteTracks(continuation: String? = null) =
         catalog(PaintCoreJson::trackPage) { NativeBridge.nativeFavoriteTracks(it, continuation) }
 
@@ -433,6 +450,49 @@ class PaintCoreSdk(
 
     suspend fun openOfflineStore(directory: String, maxBytes: Long) =
         command { NativeBridge.nativeOpenOfflineStore(it, directory, maxBytes) }
+
+    suspend fun enqueueDownload(
+        mediaId: String,
+        title: String? = null,
+        url: String? = null,
+        quality: String = "high",
+        allowOpus: Boolean = true,
+        automatic: Boolean = false,
+    ): DownloadItemModel = catalog(PaintCoreJson::downloadItem) {
+        NativeBridge.nativeEnqueueDownload(it, mediaId, url, title, quality, allowOpus, automatic)
+    }
+
+    suspend fun pauseDownload(mediaId: String) =
+        command { NativeBridge.nativePauseDownload(it, mediaId) }
+
+    suspend fun resumeDownload(mediaId: String) =
+        command { NativeBridge.nativeResumeDownload(it, mediaId) }
+
+    suspend fun cancelDownload(mediaId: String) =
+        command { NativeBridge.nativeCancelDownload(it, mediaId) }
+
+    suspend fun retryDownload(mediaId: String) =
+        command { NativeBridge.nativeRetryDownload(it, mediaId) }
+
+    suspend fun removeDownload(mediaId: String): Boolean =
+        catalog({ it.optBoolean("removed", false) }) {
+            NativeBridge.nativeRemoveDownload(it, mediaId)
+        }
+
+    suspend fun downloadsSnapshot(): List<DownloadItemModel> = withContext(Dispatchers.IO) {
+        val raw = native(NativeBridge::nativeDownloadsSnapshot)
+        PaintCoreJson.decodeArray(raw, PaintCoreJson::downloadItem)
+    }
+
+    suspend fun pollDownloadEvents(): List<DownloadEventModel> = withContext(Dispatchers.IO) {
+        val raw = native(NativeBridge::nativePollDownloadEvents)
+        PaintCoreJson.decodeArray(raw, PaintCoreJson::downloadEvent)
+    }
+
+    suspend fun listOfflineMediaItems(): List<OfflineMediaItemModel> = withContext(Dispatchers.IO) {
+        val raw = native(NativeBridge::nativeListOfflineMedia)
+        PaintCoreJson.decodeArray(raw, PaintCoreJson::offlineMediaItem)
+    }
 
     suspend fun listOfflineMediaJson(): String = withContext(Dispatchers.IO) {
         native(NativeBridge::nativeListOfflineMedia)

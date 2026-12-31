@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.example.paintmusic.core.bridge.CatalogGateway
 import com.example.paintmusic.core.model.AuthStatusUi
 import com.example.paintmusic.core.model.AuthUiState
+import com.example.paintmusic.core.model.DownloadsUiState
 import com.example.paintmusic.core.model.OfflineStorageUiState
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.ui.PaintIcons
@@ -52,11 +53,18 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
     authState: AuthUiState = AuthUiState(),
     offlineState: OfflineStorageUiState = OfflineStorageUiState(),
+    downloadsState: DownloadsUiState = DownloadsUiState(),
     sessionHistoryTracks: List<TrackUi> = emptyList(),
     onSignIn: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
     onOpenLocalAudio: (() -> Unit)? = null,
     onRefreshStorage: (() -> Unit)? = null,
+    onPauseDownload: (String) -> Unit = {},
+    onResumeDownload: (String) -> Unit = {},
+    onRetryDownload: (String) -> Unit = {},
+    onCancelDownload: (String) -> Unit = {},
+    onPauseAllDownloads: () -> Unit = {},
+    onResumeAllDownloads: () -> Unit = {},
 ) {
     var selectedFilter by rememberSaveable { mutableStateOf(LibraryFilter.PLAYLISTS) }
     var selectedSort by rememberSaveable { mutableStateOf(LibrarySort.RECENT) }
@@ -373,7 +381,22 @@ fun LibraryScreen(
                     }
 
                     LibraryFilter.DOWNLOADS -> {
-                        if (visibleDownloads.isEmpty()) {
+                        if (downloadsState.queueItems.isNotEmpty()) {
+                            item(key = "downloads_queue") {
+                                DownloadQueueCard(
+                                    downloads = downloadsState,
+                                    onPause = onPauseDownload,
+                                    onResume = onResumeDownload,
+                                    onRetry = onRetryDownload,
+                                    onCancel = onCancelDownload,
+                                    onPauseAll = onPauseAllDownloads,
+                                    onResumeAll = onResumeAllDownloads,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                            }
+                        }
+
+                        if (visibleDownloads.isEmpty() && downloadsState.queueItems.isEmpty()) {
                             item(key = "empty_downloads") {
                                 LibraryEmptyState(
                                     icon = PaintIcons.Download,
@@ -397,7 +420,7 @@ fun LibraryScreen(
                                     onAction = onOpenLocalAudio,
                                 )
                             }
-                        } else {
+                        } else if (visibleDownloads.isNotEmpty()) {
                             item(key = "downloads_hero") {
                                 DownloadsSummaryCard(
                                     trackCount = visibleDownloads.size,

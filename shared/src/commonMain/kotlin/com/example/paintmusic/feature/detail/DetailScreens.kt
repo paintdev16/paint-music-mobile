@@ -51,6 +51,7 @@ import com.example.paintmusic.core.model.CoverPalette
 import com.example.paintmusic.core.model.PlaybackUiState
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.ui.ArtworkCover
+import com.example.paintmusic.core.ui.CollectionDownloadAction
 import com.example.paintmusic.core.ui.MediaSquareCard
 import com.example.paintmusic.core.ui.PaintIcons
 import com.example.paintmusic.core.ui.SectionHeader
@@ -91,6 +92,7 @@ fun AlbumDetailScreen(
                 playbackEnabled = tracks.isNotEmpty(),
                 onPlay = { onPlayTracks(tracks, 0, false) },
                 onShuffle = { onPlayTracks(tracks, 0, true) },
+                extraContent = { CollectionDownloadAction(tracks) },
             )
         }
 
@@ -171,6 +173,7 @@ fun PlaylistDetailScreen(
                 onShuffle = { onPlayTracks(tracks, 0, true) },
                 secondaryActionLabel = "Añadir a la cola",
                 onSecondaryAction = { onEnqueueAll(tracks) },
+                extraContent = { CollectionDownloadAction(tracks) },
             )
         }
 
@@ -302,6 +305,7 @@ private fun CollectionHeroHeader(
     onShuffle: () -> Unit,
     secondaryActionLabel: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
+    extraContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -437,6 +441,11 @@ private fun CollectionHeroHeader(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(secondaryActionLabel)
                 }
+            }
+
+            if (extraContent != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                extraContent()
             }
 
             Spacer(modifier = Modifier.height(16.dp))
