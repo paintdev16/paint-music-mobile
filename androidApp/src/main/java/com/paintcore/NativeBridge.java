@@ -152,6 +152,16 @@ public final class NativeBridge {
 
     public static native String nativeSessionStatus(long handle);
 
+    public static native String nativeSetSessionVisitorData(long handle, String visitorData);
+
+    public static native String nativeRotateCookies(long handle, boolean force);
+
+    public static native String nativeAccountChannels(long handle);
+
+    public static native String nativeAccountProfile(long handle);
+
+    public static native String nativeSwitchChannel(long handle, String pageId);
+
     public static native String nativeAuthenticatedHomeFeed(long handle);
 
     public static native String nativeAuthenticatedHomeFeedFiltered(
@@ -166,6 +176,8 @@ public final class NativeBridge {
             long handle,
             String continuation
     );
+
+    public static native String nativeSetSpeedDialPins(long handle, String idsJson);
 
     public static native String nativeFavoriteTracks(long handle, String continuation);
 

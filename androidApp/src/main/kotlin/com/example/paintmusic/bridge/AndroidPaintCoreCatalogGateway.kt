@@ -89,6 +89,8 @@ internal class AndroidPaintCoreCatalogGateway(
 
     @Volatile
     private var activeSession: Any? = null
+    @Volatile
+    private var pinsSyncedToCore = false
     private val authenticated get() = activeSession != null
     private val playlistWrites = Mutex()
 
@@ -148,6 +150,32 @@ internal class AndroidPaintCoreCatalogGateway(
     private val lyricsCache = LruCache<LyricsLookup, List<LyricLineUi>>(24)
 
     override val isAuthenticatedCatalog: Boolean get() = authenticated
+
+    override val speedDialPinnedIds: StateFlow<Set<String>> =
+        library?.speedDialPinnedIds ?: fallback.speedDialPinnedIds
+
+    override fun toggleSpeedDialPin(itemId: String): Boolean {
+        val lib = library ?: return false
+        val pinned = lib.toggleSpeedDialPin(itemId)
+        homeFeedCache.clear()
+        syncSpeedDialPinsToCore()
+        return pinned
+    }
+
+    private fun syncSpeedDialPinsToCore() {
+        val instance = sdk ?: return
+        val lib = library ?: return
+        val pins = lib.speedDialPinnedIdList()
+        scope?.launch(Dispatchers.IO) {
+            try {
+                instance.setSpeedDialPins(pins)
+            } catch (_: UnsatisfiedLinkError) {
+                // Ignorado si una librería nativa anterior aún no expone nativeSetSpeedDialPins.
+            } catch (_: Exception) {
+                // Conserva los pines persistidos localmente para el próximo intento.
+            }
+        }
+    }
 
     override fun forgottenFavoriteTracks(excludeIds: Set<String>, minAgeDays: Int): List<TrackUi> =
         library?.forgottenFavoriteCandidates(minAgeDays = minAgeDays, excludeIds = excludeIds).orEmpty()
@@ -253,8 +281,10 @@ internal class AndroidPaintCoreCatalogGateway(
         _librarySyncing.value = false
         _homeChipsFlow.value = fallback.homeChips
         homeFeedCache.clear()
+        pinsSyncedToCore = false
         _homeRefreshTrigger.update { it + 1 }
         if (isAuthenticated) {
+            syncSpeedDialPinsToCore()
             syncAccountLibrary()
         } else {
             pendingFavoriteMutations.clear()
@@ -580,7 +610,8 @@ internal class AndroidPaintCoreCatalogGateway(
         return (accountArtists + savedArtists).distinctBy { it.id }
     }
 
-    private fun handleSdkFailure(error: Throwable) {
+    private fun handleSdkFailure(error: Throwable, session: Any? = activeSession) {
+        if (session == null || session !== activeSession) return
         if (error is PaintCoreException) {
             onAuthError?.invoke(error.code)
         }
@@ -946,9 +977,14 @@ internal class AndroidPaintCoreCatalogGateway(
 
         if (sdk != null && (isAllChip || isOfficialChip)) {
             if (authenticated) {
-                if (isAllChip && forceRefresh) {
-                    refreshRemoteHistory(authoritative = true)
-                    refreshRemoteFavorites()
+                val authSession = activeSession
+                if (isAllChip && !pinsSyncedToCore && library != null) {
+                    try {
+                        sdk.setSpeedDialPins(library.speedDialPinnedIdList())
+                    } catch (_: UnsatisfiedLinkError) {
+                    } catch (_: Exception) {
+                    }
+                    pinsSyncedToCore = true
                 }
                 val params = if (isAllChip) null else selectedChip?.params
                 val rich = try {
@@ -961,7 +997,8 @@ internal class AndroidPaintCoreCatalogGateway(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: PaintCoreException) {
-                    handleSdkFailure(error)
+                    Log.w("PaintCoreDiag", "home_feed auth error code=${error.code} all=$isAllChip")
+                    handleSdkFailure(error, authSession)
                     if (!isAllChip) throw error
                     return loadPublicRichHomeFeed(cacheKey = "false:$chipId", session = session, forceRefresh = forceRefresh)
                 }
@@ -971,6 +1008,12 @@ internal class AndroidPaintCoreCatalogGateway(
                     updateChips = isAllChip && session == homeRefreshTrigger.value,
                 )
                 if (feed.isEmpty) throw IllegalStateException("PaintCore no devolvió contenido de Inicio.")
+                // Refresh Biblioteca/hearts after Home finishes so duplicate FEmusic_history/favorites
+                // calls do not compete with paint-core's Speed Dial fetch on mobile networks.
+                if (isAllChip && forceRefresh && authSession === activeSession) {
+                    refreshRemoteHistory(delayMs = 500L, authoritative = true)
+                    refreshRemoteFavorites()
+                }
                 return feed
             } else if (isAllChip) {
                 return loadPublicRichHomeFeed(cacheKey = "false:$chipId", session = session, forceRefresh = forceRefresh)
@@ -1424,6 +1467,7 @@ internal class AndroidPaintCoreCatalogGateway(
 
     private suspend fun songRadio(seed: String, cursor: Long, songsOnly: Boolean = false): RadioPage {
         if (authenticated && sdk != null) {
+            val authSession = activeSession
             try {
                 val page = sdk.personalRadio(seed, cursor.takeIf { it > 0L })
                 val tracks = page.tracks
@@ -1435,7 +1479,7 @@ internal class AndroidPaintCoreCatalogGateway(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: PaintCoreException) {
-                handleSdkFailure(error)
+                handleSdkFailure(error, authSession)
             } catch (_: Exception) {
                 // Fallback a radio pública
             }
@@ -1453,12 +1497,13 @@ internal class AndroidPaintCoreCatalogGateway(
     override suspend fun loadNextHomeFeedPage(continuation: String): HomeFeedUi? {
         val instance = sdk ?: return null
         if (!authenticated || continuation.isBlank()) return null
+        val authSession = activeSession
         val rich = try {
             instance.authenticatedHomeFeedNextPage(continuation)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: PaintCoreException) {
-            handleSdkFailure(error)
+            handleSdkFailure(error, authSession)
             return null
         } catch (error: Exception) {
             Log.w(TAG, "No se pudo cargar la siguiente página de Inicio: ${error.message}")
@@ -1592,6 +1637,7 @@ internal class AndroidPaintCoreCatalogGateway(
         val mappedLayout = mapCorePresentation(section.presentation) ?: classified.layout
         val rowsPerColumn = section.itemsPerColumn?.coerceIn(2, 5) ?: classified.rowsPerColumn
         val trackCount = mappedItems.count { it is HomeItemUi.TrackItem || it is HomeItemUi.VideoItem }
+        val paginationToken = section.navigation?.playlistId ?: section.navigation?.browseId
         return classified.copy(
             id = section.id.ifBlank { classified.id },
             title = section.title?.takeIf(String::isNotBlank) ?: classified.title,
@@ -1602,7 +1648,8 @@ internal class AndroidPaintCoreCatalogGateway(
             rowsPerColumn = rowsPerColumn,
             source = sectionSource,
             canPlayAll = trackCount >= 2,
-            paginationToken = section.navigation?.playlistId ?: section.navigation?.browseId,
+            canSeeAll = classified.canSeeAll || !paginationToken.isNullOrBlank(),
+            paginationToken = paginationToken,
         )
     }
 

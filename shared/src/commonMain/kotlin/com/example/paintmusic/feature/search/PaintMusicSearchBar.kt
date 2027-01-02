@@ -9,12 +9,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -65,6 +69,9 @@ import com.example.paintmusic.core.model.SearchSuggestionsUi
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.ui.PaintIcons
 import com.example.paintmusic.core.ui.SectionHeader
+import com.example.paintmusic.core.ui.SkeletonBox
+import com.example.paintmusic.core.ui.TrackRowSkeleton
+import com.example.paintmusic.core.ui.rememberSkeletonPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -387,6 +394,10 @@ fun PaintMusicSearchBar(
                                 }
                             }
                         }
+                    } else if (showLoading) {
+                        item(key = "search_skeleton") {
+                            SearchLoadingSkeleton(showingResults = showingResults)
+                        }
                     }
                 }
             }
@@ -397,6 +408,57 @@ fun PaintMusicSearchBar(
                 exit = fadeOut(),
             ) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchLoadingSkeleton(showingResults: Boolean) {
+    val phase = rememberSkeletonPhase()
+    val titles = floatArrayOf(0.74f, 0.56f, 0.80f, 0.62f, 0.68f)
+    val subtitles = floatArrayOf(0.46f, 0.34f, 0.50f, 0.38f, 0.42f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (showingResults) 6.dp else 12.dp),
+    ) {
+        if (showingResults) {
+            SkeletonBox(
+                phase = phase,
+                modifier = Modifier.fillMaxWidth().height(92.dp),
+                shape = RoundedCornerShape(18.dp),
+            )
+            repeat(5) { index ->
+                TrackRowSkeleton(
+                    phase = phase,
+                    titleFraction = titles[index],
+                    subtitleFraction = subtitles[index],
+                )
+            }
+        } else {
+            repeat(4) { index ->
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SkeletonBox(phase = phase, modifier = Modifier.size(22.dp), shape = CircleShape)
+                    SkeletonBox(
+                        phase = phase,
+                        modifier = Modifier.fillMaxWidth(titles[index]).height(14.dp),
+                        shape = RoundedCornerShape(6.dp),
+                    )
+                }
+            }
+            repeat(2) { index ->
+                TrackRowSkeleton(
+                    phase = phase,
+                    titleFraction = titles[index + 1],
+                    subtitleFraction = subtitles[index + 1],
+                )
             }
         }
     }

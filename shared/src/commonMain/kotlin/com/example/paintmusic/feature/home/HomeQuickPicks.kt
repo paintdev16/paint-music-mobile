@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.paintmusic.core.model.HomeSectionType
 import com.example.paintmusic.core.model.HomeSectionUi
 
 /**
@@ -62,7 +63,12 @@ internal fun HomeQuickPicks(
             Column(modifier = Modifier.width(columnWidth)) {
                 columnItems.forEachIndexed { rowIndex, item ->
                     androidx.compose.runtime.key(rowIndex, item.itemKey) {
-                        HomeItemRow(item, playback, actions)
+                        HomeItemRow(
+                            item = item,
+                            playback = playback,
+                            actions = actions,
+                            isQuickPick = section.type == HomeSectionType.QUICK_PICKS,
+                        )
                     }
                 }
             }

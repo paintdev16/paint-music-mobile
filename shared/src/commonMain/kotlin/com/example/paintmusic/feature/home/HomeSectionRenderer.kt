@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.paintmusic.core.model.HomeItemUi
 import com.example.paintmusic.core.model.HomeSectionLayout
+import com.example.paintmusic.core.model.HomeSectionType
 import com.example.paintmusic.core.model.HomeSectionUi
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.ui.TrackRowItem
@@ -19,6 +20,7 @@ import com.example.paintmusic.core.ui.TrackRowItem
 @Immutable
 internal data class HomeActions(
     val play: (TrackUi) -> Unit,
+    val playQuickPick: (TrackUi) -> Unit = play,
     val playNext: (TrackUi) -> Unit,
     val enqueue: (TrackUi) -> Unit,
     val openAlbum: (String) -> Unit,
@@ -27,6 +29,8 @@ internal data class HomeActions(
     val startRadio: (HomeItemUi.RadioItem) -> Unit,
     val openUnknown: (String) -> Unit,
     val openPodcast: (String) -> Unit = openUnknown,
+    val pinnedIds: Set<String> = emptySet(),
+    val onTogglePin: ((HomeItemUi) -> Unit)? = null,
 ) {
     fun open(item: HomeItemUi) = when (item) {
         is HomeItemUi.TrackItem -> play(item.track)
@@ -44,6 +48,9 @@ internal data class HomeActions(
 @Immutable
 internal data class HomePlayback(val currentId: String?, val isPlaying: Boolean, val isLoading: Boolean)
 
+internal fun HomeSectionUi.showsSectionHeader(): Boolean =
+    type != HomeSectionType.QUICK_ACCESS
+
 @Composable
 internal fun HomeSectionRenderer(
     section: HomeSectionUi,
@@ -56,30 +63,49 @@ internal fun HomeSectionRenderer(
 ) {
     val tracks = section.trackItems
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        HomeSectionHeader(
-            section = section,
-            availableWidth = availableWidth,
-            onPlayAll = if (section.canPlayAll && tracks.size >= 2) {
-                { onPlayAll(tracks) }
-            } else null,
-            onSeeAll = if (section.canSeeAll) {
-                { onSeeAll(section) }
-            } else null,
-        )
+        if (section.showsSectionHeader()) {
+            HomeSectionHeader(
+                section = section,
+                availableWidth = availableWidth,
+                onPlayAll = if (section.canPlayAll && tracks.size >= 2) {
+                    { onPlayAll(tracks) }
+                } else null,
+                onSeeAll = if (section.canSeeAll) {
+                    { onSeeAll(section) }
+                } else null,
+            )
+        }
         when (section.layout) {
-            HomeSectionLayout.HORIZONTAL_GRID -> HomeQuickPicks(section, availableWidth, playback, actions)
+            HomeSectionLayout.HORIZONTAL_GRID -> if (
+                section.type == HomeSectionType.QUICK_ACCESS ||
+                section.items.any { it.trackOrNull == null }
+            ) {
+                HomeQuickAccessGrid(section, availableWidth, playback, actions)
+            } else {
+                HomeQuickPicks(section, availableWidth, playback, actions)
+            }
+            HomeSectionLayout.HERO_MIX -> if (section.items.isNotEmpty()) {
+                HomeHeroMixCard(section.items.first(), actions)
+                if (section.items.size > 1) {
+                    HomeCarousel(section.items.drop(1), availableWidth, playback, actions)
+                }
+            }
             HomeSectionLayout.FEATURED_CARD -> HomeFeaturedCard(section.items.first(), actions)
             HomeSectionLayout.VERTICAL_LIST,
             HomeSectionLayout.GENERIC_LIST,
             -> Column {
                 section.items.take(HomeListPreviewSize).forEachIndexed { index, item ->
                     key(index, item.itemKey) {
-                        HomeItemRow(item, playback, actions)
+                        HomeItemRow(
+                            item = item,
+                            playback = playback,
+                            actions = actions,
+                            isQuickPick = section.type == HomeSectionType.QUICK_PICKS,
+                        )
                     }
                 }
             }
             HomeSectionLayout.ARTIST_CAROUSEL,
-            HomeSectionLayout.HERO_MIX,
             HomeSectionLayout.HORIZONTAL_CAROUSEL,
             -> HomeCarousel(section.items, availableWidth, playback, actions)
         }
@@ -94,7 +120,12 @@ internal val HomeItemUi.trackOrNull: TrackUi?
     }
 
 @Composable
-internal fun HomeItemRow(item: HomeItemUi, playback: HomePlayback, actions: HomeActions) {
+internal fun HomeItemRow(
+    item: HomeItemUi,
+    playback: HomePlayback,
+    actions: HomeActions,
+    isQuickPick: Boolean = false,
+) {
     val track = item.trackOrNull
     if (track == null) {
         HomeFeaturedCard(item, actions, compact = true)
@@ -106,7 +137,7 @@ internal fun HomeItemRow(item: HomeItemUi, playback: HomePlayback, actions: Home
         isPlaying = playback.isPlaying,
         isLoading = playback.isLoading,
         titleMaxLines = 2,
-        onClick = { actions.play(track) },
+        onClick = { if (isQuickPick) actions.playQuickPick(track) else actions.play(track) },
         onPlayNext = { actions.playNext(track) },
         onEnqueue = { actions.enqueue(track) },
         onGoToArtist = track.artistId.takeIf { it.isNotBlank() }?.let { id -> { actions.openArtist(id) } },

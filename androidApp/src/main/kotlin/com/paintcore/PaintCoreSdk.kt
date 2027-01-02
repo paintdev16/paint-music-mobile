@@ -326,6 +326,25 @@ class PaintCoreSdk(
     suspend fun sessionStatus() =
         catalog(PaintCoreJson::sessionInfo, NativeBridge::nativeSessionStatus)
 
+    suspend fun setSessionVisitorData(visitorData: String?) =
+        command { NativeBridge.nativeSetSessionVisitorData(it, visitorData) }
+
+    suspend fun rotateCookies(force: Boolean = false): Boolean =
+        catalog({ obj -> obj.optBoolean("rotated", false) }) {
+            NativeBridge.nativeRotateCookies(it, force)
+        }
+
+    suspend fun accountChannels(): AccountChannelsResult =
+        catalog(PaintCoreJson::accountChannels, NativeBridge::nativeAccountChannels)
+
+    suspend fun accountProfile(): AccountProfileModel =
+        catalog(PaintCoreJson::accountProfile, NativeBridge::nativeAccountProfile)
+
+    suspend fun switchChannel(pageId: String?): SessionInfo =
+        catalog(PaintCoreJson::sessionInfo) {
+            NativeBridge.nativeSwitchChannel(it, pageId)
+        }
+
     suspend fun authenticatedHomeFeed() =
         catalog(PaintCoreJson::publicHomeFeed, NativeBridge::nativeAuthenticatedHomeFeed)
 
@@ -342,6 +361,9 @@ class PaintCoreSdk(
         catalog(PaintCoreJson::richHomeFeed) {
             NativeBridge.nativeAuthenticatedHomeFeedNextPage(it, continuation)
         }
+
+    suspend fun setSpeedDialPins(ids: List<String>) =
+        command { NativeBridge.nativeSetSpeedDialPins(it, org.json.JSONArray(ids).toString()) }
 
     suspend fun favoriteTracks(continuation: String? = null) =
         catalog(PaintCoreJson::trackPage) { NativeBridge.nativeFavoriteTracks(it, continuation) }

@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -51,11 +51,15 @@ import com.example.paintmusic.core.model.CoverPalette
 import com.example.paintmusic.core.model.PlaybackUiState
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.ui.ArtworkCover
+import com.example.paintmusic.core.ui.CarouselCardSkeleton
 import com.example.paintmusic.core.ui.CollectionDownloadAction
 import com.example.paintmusic.core.ui.MediaSquareCard
 import com.example.paintmusic.core.ui.PaintIcons
 import com.example.paintmusic.core.ui.SectionHeader
+import com.example.paintmusic.core.ui.SkeletonBox
 import com.example.paintmusic.core.ui.TrackRowItem
+import com.example.paintmusic.core.ui.TrackRowSkeleton
+import com.example.paintmusic.core.ui.rememberSkeletonPhase
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -72,7 +76,23 @@ fun AlbumDetailScreen(
     modifier: Modifier = Modifier,
 ) {
     val (album, tracks) = loadedDetail(
-        catalog, albumId, "Álbum no encontrado", "No se pudo cargar el álbum", onBack, modifier,
+        catalog = catalog,
+        id = albumId,
+        missingMessage = "Álbum no encontrado",
+        errorMessage = "No se pudo cargar el álbum",
+        onBack = onBack,
+        modifier = modifier,
+        loadingContent = {
+            DetailLoadingSkeleton(
+                isCircular = false,
+                showIndexNumbers = true,
+                showSecondaryAction = false,
+                showAlbumsRow = false,
+                onBack = onBack,
+                bottomContentPadding = bottomContentPadding,
+                modifier = modifier,
+            )
+        },
     ) { catalog.loadAlbumDetail(albumId) } ?: return
 
     LazyColumn(
@@ -132,8 +152,24 @@ fun PlaylistDetailScreen(
     val savedPlaylists by catalog.savedPlaylists.collectAsState()
     val localPlaylist = savedPlaylists.firstOrNull { it.id == playlistId }
     val firstPage = loadedDetail(
-        catalog, playlistId, "Playlist no encontrada", "No se pudo cargar la playlist", onBack, modifier,
+        catalog = catalog,
+        id = playlistId,
+        missingMessage = "Playlist no encontrada",
+        errorMessage = "No se pudo cargar la playlist",
+        onBack = onBack,
+        modifier = modifier,
         revision = localPlaylist,
+        loadingContent = {
+            DetailLoadingSkeleton(
+                isCircular = false,
+                showIndexNumbers = false,
+                showSecondaryAction = true,
+                showAlbumsRow = false,
+                onBack = onBack,
+                bottomContentPadding = bottomContentPadding,
+                modifier = modifier,
+            )
+        },
     ) { catalog.loadPlaylistDetail(playlistId) } ?: return
     var detail by remember(firstPage) { mutableStateOf(firstPage) }
     var pageAttempt by remember(firstPage) { mutableIntStateOf(0) }
@@ -220,7 +256,23 @@ fun ArtistDetailScreen(
     modifier: Modifier = Modifier,
 ) {
     val (artist, topTracks, albums) = loadedDetail(
-        catalog, artistId, "Artista no encontrado", "No se pudo cargar el artista", onBack, modifier,
+        catalog = catalog,
+        id = artistId,
+        missingMessage = "Artista no encontrado",
+        errorMessage = "No se pudo cargar el artista",
+        onBack = onBack,
+        modifier = modifier,
+        loadingContent = {
+            DetailLoadingSkeleton(
+                isCircular = true,
+                showIndexNumbers = false,
+                showSecondaryAction = false,
+                showAlbumsRow = true,
+                onBack = onBack,
+                bottomContentPadding = bottomContentPadding,
+                modifier = modifier,
+            )
+        },
     ) { catalog.loadArtistDetail(artistId) } ?: return
 
     LazyColumn(
@@ -467,13 +519,14 @@ private fun PlaylistPagination(status: PlaylistPageStatus, onLoad: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         when (status) {
             PlaylistPageStatus.Idle -> OutlinedButton(onClick = onLoad) { Text("Cargar más canciones") }
             PlaylistPageStatus.Loading -> {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                Text("Cargando más canciones…")
+                val phase = rememberSkeletonPhase()
+                TrackRowSkeleton(phase = phase, titleFraction = 0.66f, subtitleFraction = 0.40f)
+                TrackRowSkeleton(phase = phase, titleFraction = 0.54f, subtitleFraction = 0.34f)
             }
             PlaylistPageStatus.Failed -> {
                 Text("No se pudieron cargar más canciones", textAlign = TextAlign.Center)
@@ -491,6 +544,7 @@ private fun <T : Any> loadedDetail(
     errorMessage: String,
     onBack: () -> Unit,
     modifier: Modifier,
+    loadingContent: @Composable () -> Unit,
     revision: Any? = null,
     load: suspend () -> T?,
 ): T? {
@@ -508,11 +562,144 @@ private fun <T : Any> loadedDetail(
 
     when (val result = state) {
         is DetailState.Ready -> return result.detail
-        DetailState.Loading -> DetailNotice("Cargando…", onBack, modifier, loading = true)
+        DetailState.Loading -> loadingContent()
         DetailState.Missing -> DetailNotice(missingMessage, onBack, modifier)
         DetailState.Failed -> DetailNotice(errorMessage, onBack, modifier, onRetry = { attempt++ })
     }
     return null
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailLoadingSkeleton(
+    isCircular: Boolean,
+    showIndexNumbers: Boolean,
+    showSecondaryAction: Boolean,
+    showAlbumsRow: Boolean,
+    onBack: () -> Unit,
+    bottomContentPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val phase = rememberSkeletonPhase()
+    val colors = MaterialTheme.colorScheme
+    val titles = floatArrayOf(0.72f, 0.56f, 0.78f, 0.60f, 0.68f, 0.52f)
+    val subtitles = floatArrayOf(0.42f, 0.34f, 0.46f, 0.36f, 0.40f, 0.32f)
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        userScrollEnabled = false,
+        contentPadding = PaddingValues(bottom = bottomContentPadding),
+    ) {
+        item(key = "detail_skeleton_header") {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(colors.primaryContainer.copy(alpha = 0.35f), Color.Transparent),
+                        ),
+                    ),
+            ) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        navigationIconContentColor = colors.onSurface,
+                    ),
+                    title = {},
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = PaintIcons.ArrowBack,
+                                contentDescription = "Volver",
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    },
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                ) {
+                    SkeletonBox(
+                        phase = phase,
+                        modifier = Modifier.size(176.dp),
+                        shape = if (isCircular) CircleShape else MaterialTheme.shapes.extraLarge,
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    SkeletonBox(
+                        phase = phase,
+                        modifier = Modifier.width(210.dp).height(24.dp),
+                        shape = RoundedCornerShape(8.dp),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SkeletonBox(
+                        phase = phase,
+                        modifier = Modifier.width(126.dp).height(14.dp),
+                        shape = RoundedCornerShape(6.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SkeletonBox(
+                        phase = phase,
+                        modifier = Modifier.fillMaxWidth(0.76f).height(12.dp),
+                        shape = RoundedCornerShape(6.dp),
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        SkeletonBox(
+                            phase = phase,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = CircleShape,
+                        )
+                        SkeletonBox(
+                            phase = phase,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = CircleShape,
+                        )
+                    }
+                    if (showSecondaryAction) {
+                        Spacer(Modifier.height(10.dp))
+                        SkeletonBox(
+                            phase = phase,
+                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                            shape = CircleShape,
+                        )
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+        }
+        items(if (showAlbumsRow) 4 else 6) { index ->
+            TrackRowSkeleton(
+                phase = phase,
+                showIndex = showIndexNumbers,
+                titleFraction = titles[index],
+                subtitleFraction = subtitles[index],
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        if (showAlbumsRow) {
+            item(key = "detail_skeleton_albums") {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SkeletonBox(
+                        phase = phase,
+                        modifier = Modifier.width(136.dp).height(18.dp),
+                        shape = RoundedCornerShape(7.dp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CarouselCardSkeleton(phase = phase, modifier = Modifier.weight(1f))
+                        CarouselCardSkeleton(phase = phase, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -520,7 +707,6 @@ private fun DetailNotice(
     message: String,
     onBack: () -> Unit,
     modifier: Modifier,
-    loading: Boolean = false,
     onRetry: (() -> Unit)? = null,
 ) {
     Box(
@@ -531,7 +717,6 @@ private fun DetailNotice(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (loading) CircularProgressIndicator()
             Text(text = message, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             if (onRetry != null) Button(onClick = onRetry) { Text("Reintentar") }
             TextButton(onClick = onBack) { Text("Volver") }

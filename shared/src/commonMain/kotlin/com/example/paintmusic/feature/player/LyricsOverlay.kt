@@ -22,7 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -67,6 +67,8 @@ import com.example.paintmusic.core.bridge.PlaybackController
 import com.example.paintmusic.core.model.LyricLineUi
 import com.example.paintmusic.core.model.PlaybackUiState
 import com.example.paintmusic.core.model.formatDuration
+import com.example.paintmusic.core.ui.SkeletonBox
+import com.example.paintmusic.core.ui.rememberSkeletonPhase
 import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 
@@ -147,7 +149,7 @@ internal fun LyricsOverlay(
     ) { current ->
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             when (current) {
-                LyricsContent.Loading -> CircularProgressIndicator(color = ink, strokeWidth = 2.5.dp)
+                LyricsContent.Loading -> LyricsSkeleton(ink = ink)
                 LyricsContent.Missing -> Unit
                 LyricsContent.Failed -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -386,6 +388,46 @@ private fun LyricsLines(
                 offsetMs = offsetMs,
                 onAdjust = onAdjustOffset,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 10.dp, end = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LyricsSkeleton(ink: Color) {
+    val phase = rememberSkeletonPhase(durationMillis = 1350)
+    val base = ink.copy(alpha = 0.14f)
+    val highlight = ink.copy(alpha = 0.30f)
+    val widths = floatArrayOf(0.76f, 0.58f, 0.84f, 0.66f, 0.48f, 0.78f, 0.62f, 0.42f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithCache {
+                val fade = Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.18f to Color.Black,
+                    0.82f to Color.Black,
+                    1f to Color.Transparent,
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(fade, blendMode = BlendMode.DstIn)
+                }
+            }
+            .padding(horizontal = 24.dp, vertical = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+    ) {
+        widths.forEachIndexed { index, fraction ->
+            SkeletonBox(
+                phase = phase,
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .height(if (index == 2) 24.dp else 19.dp),
+                shape = RoundedCornerShape(10.dp),
+                baseColor = base,
+                highlightColor = highlight,
             )
         }
     }

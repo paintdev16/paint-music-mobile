@@ -21,6 +21,8 @@ internal class AndroidPaintMusicLibrary(private val preferences: SharedPreferenc
     private val history = MutableStateFlow(readList(HISTORY, ::decodeTrack))
     private val historyTimestamps = readLongMap(HISTORY_TIMESTAMPS).toMutableMap()
     private val downloads = MutableStateFlow(readList(DOWNLOADS, ::decodeTrack))
+    private val speedDialPinsList = MutableStateFlow(readList(SPEED_DIAL_PINS) { array, index -> array.getString(index) })
+    private val _speedDialPinnedIds = MutableStateFlow(speedDialPinsList.value.toSet())
     private val savedDurations = (downloads.value + history.value + playlistTracks.value + favorites.value)
         .filter { it.durationSec > 0 }
         .associate { it.id to it.durationSec }
@@ -31,6 +33,28 @@ internal class AndroidPaintMusicLibrary(private val preferences: SharedPreferenc
     val recentSearches = searches.asStateFlow()
     val savedPlaylists = playlists.asStateFlow()
     val listeningHistory = history.asStateFlow()
+    val speedDialPinnedIds = _speedDialPinnedIds.asStateFlow()
+
+    fun speedDialPinnedIdList(): List<String> = speedDialPinsList.value
+
+    @Synchronized
+    fun toggleSpeedDialPin(itemId: String): Boolean {
+        val clean = itemId.trim()
+        if (clean.isEmpty()) return false
+        val current = speedDialPinsList.value
+        val pinned: Boolean
+        val next = if (clean in current) {
+            pinned = false
+            current.filterNot { it == clean }
+        } else {
+            pinned = true
+            (listOf(clean) + current).distinct().take(MAX_SPEED_DIAL_PINS)
+        }
+        writeList(SPEED_DIAL_PINS, next)
+        speedDialPinsList.value = next
+        _speedDialPinnedIds.value = next.toSet()
+        return pinned
+    }
 
     fun favoriteTracks(): List<TrackUi> = favorites.value
 
@@ -328,6 +352,8 @@ internal class AndroidPaintMusicLibrary(private val preferences: SharedPreferenc
         private const val HISTORY = "history"
         private const val HISTORY_TIMESTAMPS = "history_timestamps"
         private const val DOWNLOADS = "downloads"
+        private const val SPEED_DIAL_PINS = "speed_dial_pins"
+        private const val MAX_SPEED_DIAL_PINS = 27
         private const val MAX_SEARCH_LENGTH = 250
         private const val MAX_RECENT_SEARCHES = 16
         private const val MAX_HISTORY = 100

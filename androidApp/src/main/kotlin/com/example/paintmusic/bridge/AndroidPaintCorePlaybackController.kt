@@ -112,6 +112,9 @@ internal class AndroidPaintCorePlaybackController(
     private var mediaSeekInFlight: Long? = null
     private var pendingMediaSeekMillis: Long? = null
     private var nativePlayback: NativeAudioSession? = null
+    private val localFilePaths = mutableMapOf<String, String>()
+    private val localIdsBySdkId = mutableMapOf<String, String>()
+    private val sdkIdsByLocalId = mutableMapOf<String, String>()
 
     private fun newEntry(track: TrackUi): PlaybackEntryUi =
         PlaybackEntryUi(entryId = nextEntryId++, track = track, isLocalSource = localPath(track) != null)
@@ -191,9 +194,80 @@ internal class AndroidPaintCorePlaybackController(
     private val sponsorBlockCache = android.util.LruCache<String, List<SponsorBlockSegment>>(32)
     private var lastSegmentSkipElapsedMs: Long = 0L
     private var sponsorBlockEnabled = true
+    private val playbackStore = AndroidPlaybackStateStore(appContext)
+    private data class RestoredPlayback(
+        val track: TrackUi,
+        val positionMs: Long,
+        val upNext: List<TrackUi>,
+        val repeatMode: RepeatModeUi,
+        val shuffleEnabled: Boolean,
+        val autoplayEnabled: Boolean,
+    )
+    private var restoredPlayback: RestoredPlayback? = null
 
     init {
+        restoreSavedPlayback()
+        startPlaybackPersistenceLoop()
         initializePlaybackBackend()
+    }
+
+    private fun restoreSavedPlayback() {
+        val saved = playbackStore.load() ?: return
+        val cachedCurrent = catalog.cacheTrack(saved.current)
+        val cachedUpNext = saved.upNext.map(catalog::cacheTrack)
+        restoredPlayback = RestoredPlayback(
+            track = cachedCurrent,
+            positionMs = saved.positionMs,
+            upNext = cachedUpNext,
+            repeatMode = saved.repeatMode,
+            shuffleEnabled = saved.shuffleEnabled,
+            autoplayEnabled = saved.autoplayEnabled,
+        )
+        _state.update {
+            it.copy(
+                current = newEntry(cachedCurrent),
+                upNext = cachedUpNext.map(::newEntry),
+                positionSec = (saved.positionMs / 1000L).toInt().coerceAtLeast(0),
+                repeatMode = saved.repeatMode,
+                shuffleEnabled = saved.shuffleEnabled,
+                autoplayEnabled = saved.autoplayEnabled,
+                isPlaying = false,
+                isLoading = false,
+            )
+        }
+    }
+
+    private fun startPlaybackPersistenceLoop() {
+        scope.launch {
+            while (isActive) {
+                delay(5_000L)
+                if (_state.value.isPlaying && _state.value.current != null) {
+                    persistPlaybackState()
+                }
+            }
+        }
+    }
+
+    /** Guarda el estado actual de reproducción para restaurarlo en pausa al reabrir la app. */
+    fun persistPlaybackState() {
+        val currentState = _state.value
+        val currentEntry = currentState.current ?: return
+        val restored = restoredPlayback
+        val positionMs = when {
+            restored != null && restored.track.id == currentEntry.track.id -> restored.positionMs
+            isUsingSdkPlayer -> sdkPositionMs
+            else -> currentState.positionSec * 1000L
+        }.coerceAtLeast(0L)
+        playbackStore.save(
+            SavedPlaybackSession(
+                current = currentEntry.track,
+                positionMs = positionMs,
+                upNext = currentState.upNext.map { it.track },
+                repeatMode = currentState.repeatMode,
+                shuffleEnabled = currentState.shuffleEnabled,
+                autoplayEnabled = currentState.autoplayEnabled,
+            ),
+        )
     }
 
     private fun initializePlaybackBackend() {
@@ -326,6 +400,12 @@ internal class AndroidPaintCorePlaybackController(
         sdkSpeedForClock = snapshot.speed.coerceIn(0.5, 2.0)
         val currentEntry = snapshot.current?.let { entry ->
             toUiEntry(entry, snapshot.durationMs, snapshot.localAudio)
+        }
+        if (currentEntry == null && restoredPlayback != null) {
+            return
+        }
+        if (currentEntry != null && restoredPlayback != null) {
+            restoredPlayback = null
         }
         if (currentEntry != null && currentEntry.track.id == switchingToTrackId) {
             switchingToTrackId = null
@@ -589,10 +669,14 @@ internal class AndroidPaintCorePlaybackController(
             is PlaybackEvent.Failed -> {
                 val reason = event.message
                 val message = when {
-                    "solicita iniciar sesión" in reason ||
-                        "sesión expiró" in reason ||
-                        "sesión fue revocada" in reason ->
-                        "YouTube solicita iniciar sesión. Revisa tu cuenta en Ajustes."
+                    "sesión expiró" in reason || "sesión fue revocada" in reason ->
+                        "Tu sesión expiró. Vuelve a iniciar sesión en Ajustes."
+                    "solicita iniciar sesión" in reason ->
+                        if (catalog.isAuthenticatedCatalog) {
+                            "YouTube solicita iniciar sesión. Revisa tu cuenta en Ajustes."
+                        } else {
+                            "YouTube bloqueó temporalmente la reproducción sin cuenta (verificación antibot). Inicia sesión, espera un momento o cambia de red."
+                        }
                     "no autorizó la reproducción" in reason ->
                         "YouTube no autorizó la reproducción de esta pista."
                     "HTTP 400" in reason || "HTTP 401" in reason || "HTTP 403" in reason ->
@@ -725,10 +809,6 @@ internal class AndroidPaintCorePlaybackController(
             }
         }
     }
-
-    private val localFilePaths = mutableMapOf<String, String>()
-    private val localIdsBySdkId = mutableMapOf<String, String>()
-    private val sdkIdsByLocalId = mutableMapOf<String, String>()
 
     private fun localPath(track: TrackUi): String? = localFilePaths[track.id] ?: localFileFor(track)
 
@@ -1383,6 +1463,7 @@ internal class AndroidPaintCorePlaybackController(
         queue.forEach(catalog::cacheTrack)
 
         if (sdk != null) {
+            restoredPlayback = null
             val snapshot = _state.value
             if (isUsingSdkPlayer && snapshot.current?.track?.id == track.id && queue.isEmpty()) {
                 togglePlayPause()
@@ -1449,6 +1530,7 @@ internal class AndroidPaintCorePlaybackController(
         val queue = listOf(selected) + remaining
 
         if (sdk != null) {
+            restoredPlayback = null
             switchingToTrackId = selected.id
             clearRadio()
             runSdkCommand("playTracks", whenUnavailable = {
@@ -1596,10 +1678,41 @@ internal class AndroidPaintCorePlaybackController(
         val snapshot = _state.value
         val current = snapshot.current?.track ?: return
 
+        val restored = restoredPlayback
+        if (restored != null) {
+            restoredPlayback = null
+            if (!requirePlayable(restored.track)) return
+            val targetPosMs = restored.positionMs
+            val queue = restored.upNext.filter(::isPlayable)
+            if (isUsingSdkPlayer) {
+                switchingToTrackId = restored.track.id
+                clearRadio()
+                runSdkCommand("resumeRestored", whenUnavailable = {
+                    switchingToTrackId = null
+                    playRestoredLegacy(restored.track, queue, targetPosMs)
+                }) { instance ->
+                    instance.clearPendingQueue()
+                    instance.setRepeatMode(restored.repeatMode.toSdkRepeatMode())
+                    instance.setShuffle(restored.shuffleEnabled)
+                    instance.playSource(restored.track)
+                    queue.forEach { instance.enqueueSource(it) }
+                    if (targetPosMs >= 1_000L) {
+                        runCatching { instance.seekMs(targetPosMs) }
+                    }
+                }
+            } else {
+                playRestoredLegacy(restored.track, queue, targetPosMs)
+            }
+            return
+        }
+
         if (isUsingSdkPlayer) {
             val sdkState = sdk?.playbackState?.value?.state
             when (sdkState) {
-                PlaybackState.Playing -> runSdkCommand("pause") { it.pause() }
+                PlaybackState.Playing -> runSdkCommand("pause") {
+                    it.pause()
+                    persistPlaybackState()
+                }
                 PlaybackState.Paused -> runSdkCommand("resume") { it.resume() }
                 PlaybackState.Loading, PlaybackState.Seeking -> stop()
                 else -> if (requirePlayable(current)) {
@@ -1645,7 +1758,21 @@ internal class AndroidPaintCorePlaybackController(
         }
     }
 
+    private fun playRestoredLegacy(track: TrackUi, queue: List<TrackUi>, positionMs: Long) {
+        clearRadio()
+        _state.update { prev ->
+            prev.copy(
+                current = newEntry(track),
+                upNext = queue.map(::newEntry),
+                positionSec = (positionMs / 1000L).toInt().coerceAtLeast(0),
+            ).startingTrack()
+        }
+        startAudioFor(track, resumeMillis = positionMs)
+    }
+
     override fun stop() {
+        restoredPlayback = null
+        playbackStore.clear()
         clearRadio()
         if (isUsingSdkPlayer) {
             runSdkCommand("stop") { instance ->

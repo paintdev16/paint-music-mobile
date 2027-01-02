@@ -35,10 +35,28 @@ import androidx.lifecycle.lifecycleScope
 import com.example.paintmusic.core.theme.PaintMusicTheme
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import org.json.JSONTokener
+import kotlin.coroutines.resume
+
+internal data class WebViewSessionMetadata(
+    val sessionIndex: Int = 0,
+    val pageId: String? = null,
+    val visitorData: String? = null,
+)
 
 internal sealed interface WebViewLoginResult {
-    data class Captured(val cookieHeader: String, val avatarUrl: String? = null) : WebViewLoginResult {
-        override fun toString(): String = "Captured(<redacted>)"
+    data class Captured(
+        val cookieHeader: String,
+        val avatarUrl: String? = null,
+        val sessionIndex: Int = 0,
+        val pageId: String? = null,
+        val visitorData: String? = null,
+    ) : WebViewLoginResult {
+        override fun toString(): String =
+            "Captured(<redacted>, sessionIndex=$sessionIndex, hasPageId=${!pageId.isNullOrBlank()}, hasVisitorData=${!visitorData.isNullOrBlank()})"
     }
     data object Cancelled : WebViewLoginResult
 }
@@ -156,11 +174,7 @@ class GoogleLoginActivity : ComponentActivity() {
                     request: WebResourceRequest?,
                 ): Boolean {
                     val uri = request?.url ?: return false
-                    if (uri.scheme == "http" || uri.scheme == "https") {
-                        checkCookiesIfMusicHost(uri)
-                        return false
-                    }
-                    return true
+                    return uri.scheme != "http" && uri.scheme != "https"
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -179,7 +193,8 @@ class GoogleLoginActivity : ComponentActivity() {
     private fun checkCookiesIfMusicHost(uri: Uri) {
         if (completed) return
         val host = uri.host?.lowercase() ?: return
-        if (host != "music.youtube.com" && !host.endsWith(".youtube.com")) return
+        // Esperar a que termine de cargar music.youtube.com para capturar cookies rotatorias completas.
+        if (host != "music.youtube.com") return
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.flush()
@@ -192,11 +207,21 @@ class GoogleLoginActivity : ComponentActivity() {
         statusText = "Sesión verificada…"
         lifecycleScope.launch {
             var avatarUrl: String? = null
+            var metadata = WebViewSessionMetadata()
             try {
                 avatarUrl = webViewRef?.displayedProfilePhoto()
+                metadata = webViewRef?.readSessionMetadata() ?: WebViewSessionMetadata()
             } finally {
                 cleanupWebView()
-                GoogleLoginBridge.deliver(WebViewLoginResult.Captured(essential, avatarUrl))
+                GoogleLoginBridge.deliver(
+                    WebViewLoginResult.Captured(
+                        cookieHeader = essential,
+                        avatarUrl = avatarUrl,
+                        sessionIndex = metadata.sessionIndex,
+                        pageId = metadata.pageId,
+                        visitorData = metadata.visitorData,
+                    ),
+                )
                 finish()
             }
         }
@@ -242,29 +267,9 @@ class GoogleLoginActivity : ComponentActivity() {
 
         private val AUTH_SCHEME_KEYS = setOf("SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID")
         private val SESSION_PROOF_KEYS = setOf("SID", "__Secure-1PSID", "__Secure-3PSID", "LOGIN_INFO")
-        private val ESSENTIAL_COOKIE_KEYS = setOf(
-            "SAPISID",
-            "__Secure-1PAPISID",
-            "__Secure-3PAPISID",
-            "APISID",
-            "HSID",
-            "SSID",
-            "SID",
-            "__Secure-1PSID",
-            "__Secure-3PSID",
-            "__Secure-1PSIDTS",
-            "__Secure-3PSIDTS",
-            "__Secure-1PSIDCC",
-            "__Secure-3PSIDCC",
-            "SIDCC",
-            "LOGIN_INFO",
-            "PREF",
-            "YSC",
-            "VISITOR_INFO1_LIVE",
-            "VISITOR_PRIVACY_METADATA",
-            "SOCS",
-            "CONSENT",
-        )
+        private val PAGE_ID_REGEX = Regex("^[A-Za-z0-9_-]+$")
+        private const val SESSION_METADATA_JS =
+            "(function(){try{var c=window.ytcfg&&ytcfg.get?ytcfg:null;var si=c?c.get('SESSION_INDEX'):0;var p=c?c.get('DELEGATED_SESSION_ID'):null;var v=c?c.get('VISITOR_DATA'):null;return JSON.stringify({sessionIndex:si,pageId:p,visitorData:v});}catch(e){return '{}';}})()"
 
         fun createIntent(context: Context): Intent = Intent(context, GoogleLoginActivity::class.java)
 
@@ -276,6 +281,9 @@ class GoogleLoginActivity : ComponentActivity() {
             }
         }
 
+        private fun isSafeCookieToken(value: String): Boolean =
+            value.isNotEmpty() && value.all { ch -> ch.code in 0x21..0x7E && ch != ';' }
+
         internal fun mergeCookies(first: String, second: String): Map<String, String> {
             val map = LinkedHashMap<String, String>()
             fun parse(raw: String) {
@@ -284,7 +292,7 @@ class GoogleLoginActivity : ComponentActivity() {
                     if (idx > 0) {
                         val name = part.substring(0, idx).trim()
                         val value = part.substring(idx + 1).trim()
-                        if (name.isNotEmpty() && value.isNotEmpty()) {
+                        if (isSafeCookieToken(name) && isSafeCookieToken(value)) {
                             map[name] = value
                         }
                     }
@@ -295,13 +303,71 @@ class GoogleLoginActivity : ComponentActivity() {
             return map
         }
 
+        /**
+         * Preserves all valid youtube.com / music.youtube.com cookies matching `grapedjuice/aeri`
+         * instead of stripping down to a static whitelist, while still enforcing auth proof.
+         */
         internal fun extractEssentialCookies(cookies: Map<String, String>): String? {
             val hasScheme = AUTH_SCHEME_KEYS.any { it in cookies }
             val hasProof = SESSION_PROOF_KEYS.any { it in cookies }
             if (!hasScheme || !hasProof) return null
-            val selected = cookies.filterKeys { it in ESSENTIAL_COOKIE_KEYS }
-            if (selected.isEmpty()) return null
-            return selected.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            val valid = cookies.entries.filter { (k, v) -> isSafeCookieToken(k) && isSafeCookieToken(v) }
+            if (valid.isEmpty()) return null
+            return valid.joinToString("; ") { "${it.key}=${it.value}" }
+        }
+
+        internal fun parseSessionMetadata(rawJson: String?): WebViewSessionMetadata {
+            if (rawJson.isNullOrBlank()) return WebViewSessionMetadata()
+            return runCatching {
+                val json = JSONObject(rawJson)
+                val rawIdx: Any? = json.opt("sessionIndex")
+                val sessionIndex = when (rawIdx) {
+                    null -> 0
+                    is Number -> rawIdx.toInt()
+                    is String -> rawIdx.toIntOrNull() ?: 0
+                    else -> 0
+                }.coerceAtLeast(0)
+                val pageId = json.optString("pageId", "")
+                    .trim()
+                    .takeIf { it.isNotEmpty() && PAGE_ID_REGEX.matches(it) }
+                val visitorData = json.optString("visitorData", "")
+                    .trim()
+                    .takeIf { v ->
+                        v.isNotEmpty() &&
+                            v.length <= 4096 &&
+                            v.all { ch -> ch.code in 0x21..0x7E }
+                    }
+                WebViewSessionMetadata(
+                    sessionIndex = sessionIndex,
+                    pageId = pageId,
+                    visitorData = visitorData,
+                )
+            }.getOrDefault(WebViewSessionMetadata())
+        }
+
+        private suspend fun WebView.readSessionMetadata(): WebViewSessionMetadata {
+            val page = url ?: return WebViewSessionMetadata()
+            if (!page.startsWith("https://music.youtube.com/") &&
+                !page.startsWith("https://www.youtube.com/")
+            ) {
+                return WebViewSessionMetadata()
+            }
+            return withTimeoutOrNull(450L) {
+                suspendCancellableCoroutine { continuation ->
+                    try {
+                        evaluateJavascript(SESSION_METADATA_JS) { result ->
+                            if (continuation.isActive) {
+                                val decoded = runCatching {
+                                    JSONTokener(result).nextValue() as? String
+                                }.getOrNull()
+                                continuation.resume(parseSessionMetadata(decoded))
+                            }
+                        }
+                    } catch (_: RuntimeException) {
+                        if (continuation.isActive) continuation.resume(WebViewSessionMetadata())
+                    }
+                }
+            } ?: WebViewSessionMetadata()
         }
     }
 }

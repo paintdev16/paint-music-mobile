@@ -338,22 +338,29 @@ fun QueueSheet(
                     }
                     if (playbackState.autoplayLoading) {
                         item(key = "radio_loading") {
-                            Row(
+                            val phase = com.example.paintmusic.core.ui.rememberSkeletonPhase()
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 1.8.dp,
-                                    color = colors.primary,
+                                com.example.paintmusic.core.ui.TrackRowSkeleton(
+                                    phase = phase,
+                                    artworkSize = 44.dp,
+                                    titleFraction = 0.64f,
+                                    subtitleFraction = 0.38f,
                                 )
-                                Text(
-                                    text = "Buscando canciones similares…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
+                                com.example.paintmusic.core.ui.TrackRowSkeleton(
+                                    phase = phase,
+                                    artworkSize = 44.dp,
+                                    titleFraction = 0.52f,
+                                    subtitleFraction = 0.32f,
+                                )
+                                com.example.paintmusic.core.ui.TrackRowSkeleton(
+                                    phase = phase,
+                                    artworkSize = 44.dp,
+                                    titleFraction = 0.72f,
+                                    subtitleFraction = 0.42f,
                                 )
                             }
                         }

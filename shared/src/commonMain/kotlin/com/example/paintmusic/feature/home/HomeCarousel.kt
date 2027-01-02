@@ -71,6 +71,12 @@ internal fun HomeItemUi.media(): HomeMedia = when (this) {
     is HomeItemUi.UnknownItem -> HomeMedia(title, subtitle ?: "Explorar", palette, thumbnailUrl)
 }
 
+internal fun isMajorityArtists(items: List<HomeItemUi>): Boolean =
+    items.isNotEmpty() && items.count { it is HomeItemUi.ArtistItem } * 2 > items.size
+
+internal fun isMajorityVideos(items: List<HomeItemUi>): Boolean =
+    items.isNotEmpty() && items.count { it is HomeItemUi.VideoItem } * 2 > items.size
+
 /**
  * Carrusel horizontal perezoso (LazyRow) con tarjetas proporcionadas y vista previa
  * lateral del siguiente elemento (estilo YouTube Music / Spotify).
@@ -92,13 +98,13 @@ internal fun HomeCarousel(
         return
     }
 
-    val allArtists = items.all { it is HomeItemUi.ArtistItem }
-    val allVideos = items.all { it is HomeItemUi.VideoItem }
+    val artistMajority = isMajorityArtists(items)
+    val videoMajority = isMajorityVideos(items)
     val density = LocalDensity.current
     val fontScale = density.fontScale.coerceIn(1f, 1.5f)
     val cardWidth = when {
-        allVideos -> (availableWidth * 0.78f).coerceIn(248.dp, 320.dp)
-        allArtists -> (108.dp * fontScale).coerceIn(104.dp, 138.dp)
+        videoMajority -> (availableWidth * 0.78f).coerceIn(248.dp, 320.dp)
+        artistMajority -> (108.dp * fontScale).coerceIn(104.dp, 138.dp)
         else -> (availableWidth * 0.41f).coerceIn(148.dp, 184.dp)
     }
     val targetSizePx = remember(cardWidth, density.density) {
@@ -117,7 +123,6 @@ internal fun HomeCarousel(
         ) { _, item ->
             val media = item.media()
             val isArtist = item is HomeItemUi.ArtistItem
-            val isVideo = item is HomeItemUi.VideoItem
             val isCurrent = playback.currentId != null && item.trackOrNull?.id == playback.currentId
             val colors = MaterialTheme.colorScheme
             val shape = if (isArtist) CircleShape else MediaCardShape
@@ -133,7 +138,7 @@ internal fun HomeCarousel(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(if (isVideo) 16f / 9f else 1f)
+                        .aspectRatio(if (videoMajority) 16f / 9f else 1f)
                         .clip(shape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -143,6 +148,7 @@ internal fun HomeCarousel(
                         thumbnailUrl = media.image,
                         size = Dp.Unspecified,
                         targetSizePx = targetSizePx,
+                        placeholderIcon = if (item.isLikedMusicItem()) PaintIcons.ThumbUp else null,
                         modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
                         shape = shape,
                     )
@@ -173,7 +179,7 @@ internal fun HomeCarousel(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
-                if (media.subtitle.isNotBlank() && !(allArtists && media.subtitle == "Artista")) {
+                if (media.subtitle.isNotBlank() && !(artistMajority && media.subtitle == "Artista")) {
                     Text(
                         text = media.subtitle,
                         style = MaterialTheme.typography.bodySmall,

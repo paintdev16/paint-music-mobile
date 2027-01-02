@@ -258,16 +258,30 @@ internal fun SavePlaylistSheet(
                 )
             }
             if (loadingOwned && compatible.isEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                val phase = com.example.paintmusic.core.ui.rememberSkeletonPhase()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text(
-                        text = "Cargando tus playlists…",
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
+                    com.example.paintmusic.core.ui.TrackRowSkeleton(
+                        phase = phase,
+                        artworkShape = RoundedCornerShape(10.dp),
+                        titleFraction = 0.62f,
+                        subtitleFraction = 0.36f,
+                    )
+                    com.example.paintmusic.core.ui.TrackRowSkeleton(
+                        phase = phase,
+                        artworkShape = RoundedCornerShape(10.dp),
+                        titleFraction = 0.50f,
+                        subtitleFraction = 0.28f,
+                    )
+                    com.example.paintmusic.core.ui.TrackRowSkeleton(
+                        phase = phase,
+                        artworkShape = RoundedCornerShape(10.dp),
+                        titleFraction = 0.70f,
+                        subtitleFraction = 0.40f,
                     )
                 }
             } else if (compatible.isEmpty()) {

@@ -50,8 +50,10 @@ internal fun HomeSectionHeader(
     onSeeAll: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
-    val compact = availableWidth < 360.dp * LocalDensity.current.fontScale
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val compact = availableWidth < 360.dp * fontScale || fontScale > 1.3f
     val hasSubtitle = !section.subtitle.isNullOrBlank() && section.subtitle != section.title
+    val chevronRotation = if (LocalLayoutDirection.current == LayoutDirection.Ltr) -90f else 90f
 
     Row(
         modifier = Modifier
@@ -59,7 +61,7 @@ internal fun HomeSectionHeader(
             .heightIn(min = 44.dp)
             .padding(start = HomeMargin, end = if (onPlayAll == null && onSeeAll == null) HomeMargin else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (!section.thumbnailUrl.isNullOrBlank() && !compact) {
             ArtworkCover(
@@ -100,52 +102,53 @@ internal fun HomeSectionHeader(
             )
         }
         if (onPlayAll != null) {
-            IconButton(
-                onClick = onPlayAll,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = PaintIcons.Play,
-                    contentDescription = "Reproducir ${section.title}",
-                    tint = colors.primary,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .background(colors.primary.copy(alpha = 0.12f), CircleShape)
-                        .padding(6.dp),
-                )
-            }
-        }
-        if (onSeeAll != null) {
             if (compact) {
                 IconButton(
-                    onClick = onSeeAll,
+                    onClick = onPlayAll,
                     modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
-                        imageVector = PaintIcons.ChevronDown,
-                        contentDescription = "Ver todo",
-                        tint = colors.onSurfaceVariant,
+                        imageVector = PaintIcons.Play,
+                        contentDescription = "Reproducir ${section.title}",
+                        tint = colors.primary,
                         modifier = Modifier
-                            .size(20.dp)
-                            .rotate(if (LocalLayoutDirection.current == LayoutDirection.Ltr) -90f else 90f),
+                            .size(30.dp)
+                            .background(colors.primary.copy(alpha = 0.12f), CircleShape)
+                            .padding(6.dp),
                     )
                 }
             } else {
                 Surface(
                     shape = CircleShape,
                     color = colors.surfaceContainerLow,
-                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onSeeAll),
+                        .clickable(role = Role.Button, onClick = onPlayAll),
                 ) {
                     Text(
-                        text = "Ver todo",
+                        text = "Reproducir todo",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurfaceVariant,
+                        color = colors.onSurface,
+                        maxLines = 1,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
+            }
+        }
+        if (onSeeAll != null) {
+            IconButton(
+                onClick = onSeeAll,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = PaintIcons.ChevronDown,
+                    contentDescription = "Ver todo",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(chevronRotation),
+                )
             }
         }
     }

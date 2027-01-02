@@ -608,4 +608,107 @@ object PaintIcons {
         }
     }
 
+    val Pin: ImageVector by lazy {
+        strokeIcon("Pin") {
+            path(
+                fill = SolidColor(Color.White),
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.4f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 4f)
+                horizontalLineTo(15f)
+                verticalLineTo(5.8f)
+                lineTo(13.8f, 7f)
+                verticalLineTo(11f)
+                lineTo(16f, 13f)
+                verticalLineTo(14.5f)
+                horizontalLineTo(8f)
+                verticalLineTo(13f)
+                lineTo(10.2f, 11f)
+                verticalLineTo(7f)
+                lineTo(9f, 5.8f)
+                close()
+                moveTo(12f, 14.5f)
+                verticalLineTo(20f)
+            }
+        }
+    }
+
+    val Wifi: ImageVector by lazy {
+        strokeIcon("Wifi") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(2.5f, 8.8f)
+                curveTo(7.8f, 4.2f, 16.2f, 4.2f, 21.5f, 8.8f)
+                moveTo(5.8f, 12.6f)
+                curveTo(9.4f, 9.4f, 14.6f, 9.4f, 18.2f, 12.6f)
+                moveTo(9.1f, 16.3f)
+                curveTo(10.8f, 14.8f, 13.2f, 14.8f, 14.9f, 16.3f)
+            }
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 18.2f)
+                arcTo(1.25f, 1.25f, 0f, true, true, 11.99f, 18.2f)
+            }
+        }
+    }
+
+    val Offline: ImageVector by lazy {
+        strokeIcon("Offline") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.8f, 17.5f)
+                horizontalLineTo(17f)
+                arcTo(3.8f, 3.8f, 0f, false, false, 17.4f, 9.9f)
+                moveTo(9.8f, 7.6f)
+                arcTo(4.6f, 4.6f, 0f, false, true, 15.8f, 10f)
+                moveTo(6.8f, 17.5f)
+                arcTo(3.6f, 3.6f, 0f, false, true, 6.2f, 10.4f)
+                moveTo(4f, 4f)
+                lineTo(20f, 20f)
+            }
+        }
+    }
+
+    val ThumbUp: ImageVector by lazy {
+        strokeIcon("ThumbUp") {
+            path(
+                fill = SolidColor(Color.White),
+                pathFillType = PathFillType.NonZero,
+            ) {
+                moveTo(1f, 22f)
+                horizontalLineTo(5f)
+                verticalLineTo(10f)
+                horizontalLineTo(1f)
+                close()
+                moveTo(23f, 11f)
+                curveTo(23f, 9.9f, 22.1f, 9f, 21f, 9f)
+                horizontalLineTo(14.69f)
+                lineTo(15.64f, 4.43f)
+                lineTo(15.67f, 4.11f)
+                curveTo(15.67f, 3.7f, 15.5f, 3.32f, 15.23f, 3.05f)
+                lineTo(14.17f, 2f)
+                lineTo(7.59f, 8.59f)
+                curveTo(7.22f, 8.95f, 7f, 9.45f, 7f, 10f)
+                verticalLineTo(20f)
+                curveTo(7f, 21.1f, 7.9f, 22f, 9f, 22f)
+                horizontalLineTo(18f)
+                curveTo(18.83f, 22f, 19.54f, 21.5f, 19.84f, 20.78f)
+                lineTo(22.86f, 13.73f)
+                curveTo(22.95f, 13.5f, 23f, 13.26f, 23f, 13f)
+                verticalLineTo(11f)
+                close()
+            }
+        }
+    }
+
 }

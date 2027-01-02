@@ -10,9 +10,9 @@ crate-type = ["cdylib"]
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk-context = "0.1"
-paint-core = { git = "https://github.com/paintdev16/paint-core.git", rev = "ca93aa842df8c99b7b53c035fbe38be609e2536a", features = ["native-youtube"] }
+paint-core = { git = "https://github.com/paintdev16/paint-core.git", rev = "0c8245c6d42cc7f117aea98af98898764d3fc55e", features = ["native-youtube"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync"] }
 
 [patch.crates-io]
-rquickjs-sys = { git = "https://github.com/paintdev16/paint-core.git", rev = "ca93aa842df8c99b7b53c035fbe38be609e2536a" }
+rquickjs-sys = { git = "https://github.com/paintdev16/paint-core.git", rev = "0c8245c6d42cc7f117aea98af98898764d3fc55e" }

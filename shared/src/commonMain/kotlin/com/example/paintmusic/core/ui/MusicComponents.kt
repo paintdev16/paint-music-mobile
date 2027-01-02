@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +51,20 @@ import com.example.paintmusic.core.model.ArtistUi
 import com.example.paintmusic.core.model.CoverPalette
 import com.example.paintmusic.core.model.TrackUi
 import com.example.paintmusic.core.model.durationSubtitle
+
+/**
+ * Detecta la playlist especial de "Música que me/te gusta" (Liked Music) por ID o título.
+ */
+fun isLikedMusicPlaylist(id: String, title: String): Boolean {
+    val normalizedId = id.trim().uppercase()
+    if (normalizedId == "LM" || normalizedId == "VLLM" || normalizedId == "LL") return true
+    val normalizedTitle = title.trim().lowercase()
+    return normalizedTitle == "música que me gusta" ||
+        normalizedTitle == "musica que me gusta" ||
+        normalizedTitle == "música que te gusta" ||
+        normalizedTitle == "musica que te gusta" ||
+        normalizedTitle == "liked music"
+}
 
 /**
  * Portada artística procedural mientras la app opera con catálogo estático.
@@ -65,6 +80,7 @@ fun ArtworkCover(
     targetSizePx: Int = 0,
     shape: Shape = MaterialTheme.shapes.medium,
     showMonogram: Boolean = true,
+    placeholderIcon: ImageVector? = null,
     softFocus: Boolean = false,
     fitContent: Boolean = false,
     onArtworkColor: ((Color) -> Unit)? = null,
@@ -122,7 +138,19 @@ fun ArtworkCover(
                 )
             }
 
-            if (showMonogram) {
+            if (placeholderIcon != null) {
+                val iconModifier = if (size != Dp.Unspecified) {
+                    Modifier.size((size * 0.40f).coerceIn(18.dp, 72.dp))
+                } else {
+                    Modifier.fillMaxSize(0.40f)
+                }
+                Icon(
+                    imageVector = placeholderIcon,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.94f),
+                    modifier = iconModifier,
+                )
+            } else if (showMonogram) {
                 val monogram = remember(title) {
                     title.trim().split(" ").filter { it.isNotEmpty() }.take(2)
                         .joinToString("") { it.first().uppercase() }

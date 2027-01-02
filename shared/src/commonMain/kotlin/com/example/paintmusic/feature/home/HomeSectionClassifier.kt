@@ -132,8 +132,11 @@ fun classifyHomeSection(
         type == HomeSectionType.QUICK_PICKS ->
             if (items.size >= 6 && mostlyTracks) HomeSectionLayout.HORIZONTAL_GRID else HomeSectionLayout.VERTICAL_LIST
         type == HomeSectionType.QUICK_ACCESS ->
-            if (items.size >= 6) HomeSectionLayout.HORIZONTAL_GRID else HomeSectionLayout.HORIZONTAL_CAROUSEL
-        type == HomeSectionType.PERSONAL_MIX || type == HomeSectionType.RECOMMENDED_RADIOS ->
+            if (items.size >= 4) HomeSectionLayout.HORIZONTAL_GRID else HomeSectionLayout.HORIZONTAL_CAROUSEL
+        type == HomeSectionType.MIX_HERO -> HomeSectionLayout.HERO_MIX
+        type == HomeSectionType.PERSONAL_MIX ->
+            if (items.size == 1) HomeSectionLayout.HERO_MIX else HomeSectionLayout.HORIZONTAL_CAROUSEL
+        type == HomeSectionType.RECOMMENDED_RADIOS ->
             if (items.size == 1) HomeSectionLayout.FEATURED_CARD else HomeSectionLayout.HORIZONTAL_CAROUSEL
         type == HomeSectionType.EPISODES || allEpisodes -> HomeSectionLayout.VERTICAL_LIST
         type == HomeSectionType.FORGOTTEN_FAVORITES ||
@@ -152,14 +155,6 @@ fun classifyHomeSection(
         else -> HomeSectionLayout.GENERIC_LIST
     }
 
-    val subtitle = when (type) {
-        HomeSectionType.FORGOTTEN_FAVORITES -> "Música que dejaste atrás"
-        HomeSectionType.QUICK_PICKS -> "Para iniciar una radio al instante"
-        HomeSectionType.PERSONAL_MIX -> "Mezclas hechas para tu gusto"
-        HomeSectionType.NEW_RELEASES -> "Lo más reciente"
-        else -> null
-    }
-
     val previewLimit = when (layout) {
         HomeSectionLayout.VERTICAL_LIST, HomeSectionLayout.GENERIC_LIST -> HomeListPreviewSize
         HomeSectionLayout.HORIZONTAL_GRID -> rowsPerColumn * 2
@@ -170,7 +165,8 @@ fun classifyHomeSection(
     return HomeSectionUi(
         id = "${source.name.lowercase()}:$index:${sectionSlug(title)}",
         title = title,
-        subtitle = subtitle,
+        // Solo mostrar kicker superior cuando paint-core entregue un subtítulo real del servidor.
+        subtitle = null,
         type = type,
         layout = layout,
         rowsPerColumn = rowsPerColumn,
@@ -184,19 +180,30 @@ fun classifyHomeSection(
 
 internal const val HomeListPreviewSize = 4
 
+/**
+ * Distingue el historial cronológico crudo de canciones (exclusivo de Biblioteca)
+ * del carrusel curado "Volver a escuchar" de álbumes, playlists o mixes.
+ */
+internal fun HomeSectionUi.isPureChronologicalHistory(): Boolean =
+    type == HomeSectionType.CHRONOLOGICAL_HISTORY &&
+        items.isNotEmpty() &&
+        items.all { it is HomeItemUi.TrackItem || it is HomeItemUi.VideoItem }
+
 // El servidor puede cambiar la presentación después de clasificar la sección.
 // Decide qué se puede mostrar solo cuando conocemos los elementos definitivos.
 internal fun HomeSectionUi.forDisplay(): HomeSectionUi? {
     if (items.isEmpty()) return null
+    val allTracksOrVideos = items.all { it is HomeItemUi.TrackItem || it is HomeItemUi.VideoItem }
     val compatible = when (layout) {
-        HomeSectionLayout.HORIZONTAL_GRID -> items.all { it is HomeItemUi.TrackItem || it is HomeItemUi.VideoItem }
-        HomeSectionLayout.ARTIST_CAROUSEL -> items.all { it is HomeItemUi.ArtistItem }
+        HomeSectionLayout.HORIZONTAL_GRID -> allTracksOrVideos || type == HomeSectionType.QUICK_ACCESS
+        HomeSectionLayout.ARTIST_CAROUSEL -> items.count { it is HomeItemUi.ArtistItem } * 2 > items.size
         HomeSectionLayout.FEATURED_CARD -> items.size == 1
         else -> true
     }
     val resolved = if (compatible) layout else HomeSectionLayout.HORIZONTAL_CAROUSEL
     val listPreview = resolved == HomeSectionLayout.VERTICAL_LIST || resolved == HomeSectionLayout.GENERIC_LIST
-    val seeAll = if (listPreview) items.size > HomeListPreviewSize else canSeeAll && items.size > 1
+    val hasNavigation = !paginationToken.isNullOrBlank()
+    val seeAll = hasNavigation || (if (listPreview) items.size > HomeListPreviewSize else canSeeAll && items.size > 1)
     return if (resolved == layout && seeAll == canSeeAll) this else copy(layout = resolved, canSeeAll = seeAll)
 }
 
@@ -224,7 +231,7 @@ internal fun composeHomeSections(
     currentTrackId: String?,
     refreshCycle: Int,
 ): List<HomeSectionUi> {
-    val withoutHistory = baseSections.filterNot { it.type == HomeSectionType.CHRONOLOGICAL_HISTORY }
+    val withoutHistory = baseSections.filterNot { it.isPureChronologicalHistory() }
     val enriched = withoutHistory.toMutableList()
 
     val hasOfficialForgotten = enriched.any { it.type == HomeSectionType.FORGOTTEN_FAVORITES }

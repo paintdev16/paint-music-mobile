@@ -166,6 +166,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         appViewModel?.appSettingsController?.onAppResumed()
     }
+
+    override fun onStop() {
+        appViewModel?.playbackController?.persistPlaybackState()
+        appViewModel?.authController?.persistRotatedCookie()
+        super.onStop()
+    }
 }
 
 @Composable

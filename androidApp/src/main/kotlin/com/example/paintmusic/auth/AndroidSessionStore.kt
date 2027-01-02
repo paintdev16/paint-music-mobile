@@ -8,6 +8,7 @@ import android.util.Log
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -20,9 +21,15 @@ internal data class StoredAuthSession(
     val sessionIndex: Int = 0,
     val pageId: String? = null,
     val avatarUrl: String? = null,
+    val visitorData: String? = null,
+    val cacheId: String = UUID.randomUUID().toString(),
+    val userId: String? = null,
+    val accountName: String? = null,
+    val accountHandle: String? = null,
+    val accountEmail: String? = null,
 ) {
     override fun toString(): String =
-        "StoredAuthSession(accountId=$accountId, expiresAtEpochMs=$expiresAtEpochMs, sessionIndex=$sessionIndex)"
+        "StoredAuthSession(accountId=$accountId, expiresAtEpochMs=$expiresAtEpochMs, sessionIndex=$sessionIndex, hasPageId=${!pageId.isNullOrBlank()}, hasUserId=${!userId.isNullOrBlank()}, hasProfile=${!accountName.isNullOrBlank() || !avatarUrl.isNullOrBlank()})"
 }
 
 /**
@@ -39,9 +46,15 @@ internal class AndroidSessionStore(context: Context) {
             .put("cookie", session.cookie)
             .put("expiresAtEpochMs", session.expiresAtEpochMs)
             .put("sessionIndex", session.sessionIndex)
+            .put("cacheId", session.cacheId.ifBlank { UUID.randomUUID().toString() })
             .apply {
                 if (!session.pageId.isNullOrBlank()) put("pageId", session.pageId)
                 session.avatarUrl?.let { put("avatarUrl", it) }
+                if (!session.visitorData.isNullOrBlank()) put("visitorData", session.visitorData)
+                if (!session.userId.isNullOrBlank()) put("userId", session.userId)
+                if (!session.accountName.isNullOrBlank()) put("accountName", session.accountName)
+                if (!session.accountHandle.isNullOrBlank()) put("accountHandle", session.accountHandle)
+                if (!session.accountEmail.isNullOrBlank()) put("accountEmail", session.accountEmail)
             }
             .toString()
             .toByteArray(Charsets.UTF_8)
@@ -95,6 +108,13 @@ internal class AndroidSessionStore(context: Context) {
             val expiresAt = json.optLong("expiresAtEpochMs", 0L)
             val sessionIndex = json.optInt("sessionIndex", 0)
             val pageId = json.optString("pageId", "").takeIf { it.isNotBlank() }
+            val visitorData = json.optString("visitorData", "").takeIf { it.isNotBlank() }
+            val cacheId = json.optString("cacheId", "").takeIf { it.isNotBlank() }
+                ?: UUID.randomUUID().toString()
+            val userId = json.optString("userId", "").takeIf { it.isNotBlank() }
+            val accountName = json.optString("accountName", "").takeIf { it.isNotBlank() }
+            val accountHandle = json.optString("accountHandle", "").takeIf { it.isNotBlank() }
+            val accountEmail = json.optString("accountEmail", "").takeIf { it.isNotBlank() }
 
             StoredAuthSession(
                 accountId = accountId,
@@ -103,6 +123,12 @@ internal class AndroidSessionStore(context: Context) {
                 sessionIndex = sessionIndex,
                 pageId = pageId,
                 avatarUrl = profilePhotoUrl(json.optString("avatarUrl", "")),
+                visitorData = visitorData,
+                cacheId = cacheId,
+                userId = userId,
+                accountName = accountName,
+                accountHandle = accountHandle,
+                accountEmail = accountEmail,
             )
         }.onFailure {
             Log.w(TAG, "Sesión cifrada inválida o clave rotada; limpiando registro")

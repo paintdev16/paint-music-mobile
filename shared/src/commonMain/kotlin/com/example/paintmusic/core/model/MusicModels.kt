@@ -294,12 +294,25 @@ enum class AuthStatusUi {
     EXPIRED,
 }
 
+data class AccountChannelUi(
+    val name: String,
+    val handle: String? = null,
+    val hasChannel: Boolean = true,
+    val pageId: String? = null,
+    val photoUrl: String? = null,
+)
+
 data class AuthUiState(
     val status: AuthStatusUi = AuthStatusUi.ANONYMOUS,
     val accountLabel: String? = null,
     val errorMessage: String? = null,
     val isSupported: Boolean = false,
     val avatarUrl: String? = null,
+    val userId: String? = null,
+    val currentPageId: String? = null,
+    val accountHandle: String? = null,
+    val accountEmail: String? = null,
+    val channels: List<AccountChannelUi> = emptyList(),
 )
 
 enum class ThemeModeUi(val label: String) {

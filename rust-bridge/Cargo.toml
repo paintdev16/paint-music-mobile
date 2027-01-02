@@ -9,7 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 jni = "0.21"
-paint-core = { git = "https://github.com/paintdev16/paint-core.git", rev = "ca93aa842df8c99b7b53c035fbe38be609e2536a" }
+paint-core = { git = "https://github.com/paintdev16/paint-core.git", rev = "0c8245c6d42cc7f117aea98af98898764d3fc55e" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

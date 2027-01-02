@@ -1,5 +1,7 @@
 package com.example.paintmusic.feature.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.paintmusic.core.model.ThemeModeUi
 import com.example.paintmusic.core.theme.PaintDarkColorScheme
@@ -39,18 +43,29 @@ import com.example.paintmusic.core.theme.PaintLightColorScheme
 
 @Composable
 internal fun ThemePicker(selected: ThemeModeUi, onSelect: (ThemeModeUi) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-        val stacked = maxWidth < 250.dp * LocalDensity.current.fontScale
-        if (stacked) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemeModeUi.entries.forEach { mode ->
-                    ThemeOption(mode, mode == selected, onSelect, true, Modifier.fillMaxWidth())
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)),
+    ) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+                .selectableGroup(),
+        ) {
+            val stacked = maxWidth < 250.dp * LocalDensity.current.fontScale
+            if (stacked) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeModeUi.entries.forEach { mode ->
+                        ThemeOption(mode, mode == selected, onSelect, true, Modifier.fillMaxWidth())
+                    }
                 }
-            }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ThemeModeUi.entries.forEach { mode ->
-                    ThemeOption(mode, mode == selected, onSelect, false, Modifier.weight(1f))
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ThemeModeUi.entries.forEach { mode ->
+                        ThemeOption(mode, mode == selected, onSelect, false, Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -66,7 +81,17 @@ private fun ThemeOption(
     modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.4f),
+        animationSpec = tween(durationMillis = 180),
+        label = "theme_border",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) colors.primary else colors.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 180),
+        label = "theme_label",
+    )
     val option = modifier.clip(shape).selectable(
         selected = selected,
         role = Role.RadioButton,
@@ -76,8 +101,7 @@ private fun ThemeOption(
         Surface(
             modifier = size,
             shape = shape,
-            border = if (selected) BorderStroke(2.dp, colors.primary)
-            else BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.55f)),
+            border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
         ) {
             Canvas(Modifier.fillMaxSize()) {
                 when (mode) {
@@ -94,7 +118,7 @@ private fun ThemeOption(
     val label: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (selected) {
-                Canvas(Modifier.size(14.dp)) {
+                Canvas(Modifier.size(13.dp)) {
                     val middle = Offset(size.width * 0.4f, size.height * 0.74f)
                     drawLine(colors.primary, Offset(size.width * 0.1f, center.y), middle, 2.dp.toPx(), StrokeCap.Round)
                     drawLine(colors.primary, middle, Offset(size.width * 0.9f, size.height * 0.23f), 2.dp.toPx(), StrokeCap.Round)
@@ -102,20 +126,22 @@ private fun ThemeOption(
             }
             Text(
                 mode.label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) colors.primary else colors.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = labelColor,
             )
         }
     }
     if (stacked) {
         Row(option, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            preview(Modifier.width(88.dp).height(56.dp))
+            preview(Modifier.width(88.dp).height(54.dp))
             label()
         }
     } else {
         Column(option, horizontalAlignment = Alignment.CenterHorizontally) {
-            preview(Modifier.fillMaxWidth().height(72.dp))
-            Row(Modifier.padding(top = 8.dp, bottom = 4.dp)) { label() }
+            preview(Modifier.fillMaxWidth().height(68.dp))
+            Row(Modifier.padding(top = 8.dp, bottom = 2.dp)) { label() }
         }
     }
 }

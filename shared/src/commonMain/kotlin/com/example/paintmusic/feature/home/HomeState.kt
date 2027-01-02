@@ -30,7 +30,7 @@ internal sealed interface HomeUiStatus {
 
 internal class HomeState(
     val chipId: String,
-    initialMode: HomeFeedCompositionMode = HomeFeedCompositionMode.PERSONALIZED,
+    initialMode: HomeFeedCompositionMode = HomeFeedCompositionMode.ORIGINAL,
     listState: LazyListState = LazyListState(),
     val selectChip: (String) -> Unit,
 ) {
@@ -113,7 +113,7 @@ internal class HomeState(
             // Las páginas adicionales siempre se anexan al final: nunca se reordenan arriba
             // ni empujan el viewport de la página 1 hacia abajo.
             val displayNewSections = newSections.mapNotNull { section ->
-                if (section.type == HomeSectionType.CHRONOLOGICAL_HISTORY) return@mapNotNull null
+                if (section.isPureChronologicalHistory()) return@mapNotNull null
                 if (hasLocalForgotten && section.type == HomeSectionType.FORGOTTEN_FAVORITES) return@mapNotNull null
                 val candidate = if (compositionMode == HomeFeedCompositionMode.PERSONALIZED &&
                     section.type != HomeSectionType.FORGOTTEN_FAVORITES &&
@@ -392,10 +392,10 @@ internal fun rememberHomeState(
     val chips = catalog.homeChipsFlow?.collectAsState()?.value ?: catalog.homeChips
     val defaultChip = chips.firstOrNull()?.id ?: "mood-all"
     var chip by rememberSaveable { mutableStateOf(defaultChip) }
-    var compositionModeName by rememberSaveable { mutableStateOf(HomeFeedCompositionMode.PERSONALIZED.name) }
+    var compositionModeName by rememberSaveable { mutableStateOf(HomeFeedCompositionMode.ORIGINAL.name) }
     val compositionMode = HomeFeedCompositionMode.entries
         .firstOrNull { it.name == compositionModeName }
-        ?: HomeFeedCompositionMode.PERSONALIZED
+        ?: HomeFeedCompositionMode.ORIGINAL
     val selected = chip.takeIf { id -> chips.any { it.id == id } } ?: defaultChip
     val session by catalog.homeRefreshTrigger.collectAsState()
     val cache = remember(catalog, session) { mutableStateMapOf<String, HomeState>() }

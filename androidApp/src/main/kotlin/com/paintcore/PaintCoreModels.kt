@@ -80,6 +80,31 @@ data class SessionInfo(
     val status: SessionState,
     val accountId: String?,
     val expiresAtEpochMs: Long?,
+    val pageId: String? = null,
+    val cacheId: String? = null,
+    val userId: String? = null,
+)
+
+data class AccountProfileModel(
+    val name: String?,
+    val handle: String?,
+    val photoUrl: String?,
+    val email: String?,
+)
+
+data class AccountChannelModel(
+    val name: String,
+    val handle: String? = null,
+    val hasChannel: Boolean = true,
+    val pageId: String? = null,
+    val photoUrl: String? = null,
+)
+
+data class AccountChannelsResult(
+    val userId: String?,
+    val currentPageId: String?,
+    val cacheId: String?,
+    val channels: List<AccountChannelModel>,
 )
 
 data class SavedPlaylistSummary(
@@ -572,6 +597,31 @@ internal object PaintCoreJson {
         status = enumValue<SessionState>(value.getString("status")),
         accountId = value.stringOrNull("accountId"),
         expiresAtEpochMs = value.longOrNull("expiresAtEpochMs"),
+        pageId = value.stringOrNull("pageId"),
+        cacheId = value.stringOrNull("cacheId"),
+        userId = value.stringOrNull("userId"),
+    )
+
+    fun accountProfile(value: JSONObject) = AccountProfileModel(
+        name = value.stringOrNull("name"),
+        handle = value.stringOrNull("handle"),
+        photoUrl = value.stringOrNull("photoUrl"),
+        email = value.stringOrNull("email"),
+    )
+
+    fun accountChannels(value: JSONObject) = AccountChannelsResult(
+        userId = value.stringOrNull("userId"),
+        currentPageId = value.stringOrNull("currentPageId"),
+        cacheId = value.stringOrNull("cacheId"),
+        channels = value.objects("channels") { item ->
+            AccountChannelModel(
+                name = item.getString("name"),
+                handle = item.stringOrNull("handle"),
+                hasChannel = item.optBoolean("hasChannel", true),
+                pageId = item.stringOrNull("pageId"),
+                photoUrl = item.stringOrNull("photoUrl"),
+            )
+        },
     )
 
     fun trackPage(value: JSONObject) = TrackPageResult(

@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -251,7 +249,7 @@ internal fun HomeScreen(
 
                         when (status) {
                             HomeUiStatus.Loading -> item(key = "home_skeleton") {
-                                HomeLoadingSkeleton()
+                                HomeLoadingSkeleton(availableWidth = availableWidth)
                             }
                             HomeUiStatus.Empty -> item(key = "home_empty") {
                                 HomeEmptyState(onSearch = onSearch, onRetry = state::refresh)
@@ -282,15 +280,7 @@ internal fun HomeScreen(
 
                                 if (state.loadingMore) {
                                     item(key = "home_loading_more:${state.feedGeneration}") {
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(22.dp),
-                                                strokeWidth = 2.dp,
-                                            )
-                                        }
+                                        HomeLoadMoreSkeleton(availableWidth = availableWidth)
                                     }
                                 }
 

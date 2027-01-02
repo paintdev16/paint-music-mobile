@@ -109,6 +109,8 @@ import com.example.paintmusic.feature.search.SearchProfileButton
 import com.example.paintmusic.feature.settings.AppUpdateDialog
 import com.example.paintmusic.feature.settings.SettingsScreen
 import com.example.paintmusic.feature.settings.UpdateAvailableBanner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -244,9 +246,34 @@ fun PaintMusicShell(
     val homePlayback = remember(currentTrackId, playbackState.isPlaying, playbackState.isLoading) {
         HomePlayback(currentTrackId, playbackState.isPlaying, playbackState.isLoading)
     }
-    val homeActions = remember(playback) {
+    val speedDialPinnedIds by catalog.speedDialPinnedIds.collectAsState()
+    var quickPickRadioJob by remember { mutableStateOf<Job?>(null) }
+    val homeActions = remember(playback, catalog, scope, speedDialPinnedIds) {
         HomeActions(
-            play = { playback.playTrack(it) },
+            play = {
+                quickPickRadioJob?.cancel()
+                playback.playTrack(it)
+            },
+            playQuickPick = { track ->
+                quickPickRadioJob?.cancel()
+                playback.playTrack(track)
+                if (!playback.state.value.autoplayEnabled) {
+                    quickPickRadioJob = scope.launch {
+                        val radio = try {
+                            catalog.mixRadio(track.id)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            emptyList()
+                        }.filterNot { it.id == track.id }
+                            .distinctBy { it.id }
+                            .take(20)
+                        if (radio.isNotEmpty() && playback.state.value.current?.track?.id == track.id) {
+                            playback.enqueueAll(radio)
+                        }
+                    }
+                }
+            },
             playNext = ::playNext,
             enqueue = ::enqueue,
             openAlbum = { detailStack.add(DetailRoute.Album(it)) },
@@ -261,6 +288,24 @@ fun PaintMusicShell(
             },
             openUnknown = { title -> showToast("\"$title\" aún no tiene vista dedicada") },
             openPodcast = { showToast("Pódcasts proximamente") },
+            pinnedIds = speedDialPinnedIds,
+            onTogglePin = { item ->
+                val pinId = when (item) {
+                    is com.example.paintmusic.core.model.HomeItemUi.TrackItem -> item.track.id
+                    is com.example.paintmusic.core.model.HomeItemUi.VideoItem -> item.track.id
+                    is com.example.paintmusic.core.model.HomeItemUi.PlaylistItem -> item.playlist.id
+                    is com.example.paintmusic.core.model.HomeItemUi.ArtistItem -> item.artist.id
+                    is com.example.paintmusic.core.model.HomeItemUi.AlbumItem -> item.album.id
+                    is com.example.paintmusic.core.model.HomeItemUi.RadioItem -> item.playlistId ?: item.id
+                    else -> ""
+                }
+                if (pinId.isNotBlank()) {
+                    val pinned = catalog.toggleSpeedDialPin(pinId)
+                    showToast(
+                        if (pinned) "Fijado en Acceso rápido" else "Quitado de Acceso rápido",
+                    )
+                }
+            },
         )
     }
     val trackMenuActions = remember(favoriteIds, catalog) {
@@ -438,6 +483,7 @@ fun PaintMusicShell(
                             bottomContentPadding = listBottomPadding,
                             onBack = { detailStack.removeAt(detailStack.lastIndex) },
                             onPlayTracks = { tracks, shuffle -> playback.playTracks(tracks, 0, shuffle) },
+                            catalog = catalog,
                         )
                     }
                 } else if (isSearchOpen) {
@@ -535,6 +581,11 @@ fun PaintMusicShell(
                                     authController.signOut()
                                     showToast("Sesión cerrada")
                                 }
+                            } else {
+                                null
+                            },
+                            onSelectChannel = if (authController != null) {
+                                { pageId -> authController.selectChannel(pageId) }
                             } else {
                                 null
                             },

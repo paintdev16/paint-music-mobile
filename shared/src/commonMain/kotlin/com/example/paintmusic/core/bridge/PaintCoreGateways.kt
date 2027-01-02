@@ -45,6 +45,7 @@ interface CatalogGateway {
     val savedAlbums: StateFlow<List<AlbumUi>> get() = DefaultSavedAlbums
     val savedArtists: StateFlow<List<ArtistUi>> get() = DefaultSavedArtists
     val librarySongs: StateFlow<List<TrackUi>> get() = DefaultLibrarySongs
+    val speedDialPinnedIds: StateFlow<Set<String>> get() = DefaultSpeedDialPinnedIds
     val listeningHistory: StateFlow<List<TrackUi>>? get() = null
     val librarySyncing: StateFlow<Boolean> get() = DefaultLibrarySyncing
     val librarySyncError: StateFlow<String?> get() = DefaultLibrarySyncError
@@ -91,6 +92,7 @@ interface CatalogGateway {
      */
     fun forgottenFavoriteTracks(excludeIds: Set<String> = emptySet(), minAgeDays: Int = 90): List<TrackUi> =
         emptyList()
+    fun toggleSpeedDialPin(itemId: String): Boolean = false
     fun searchSuggestions(query: String): SearchSuggestionsUi
     fun searchCatalog(query: String, category: SearchCategory): List<SearchHitUi>
     suspend fun searchSuggestionsAsync(query: String): SearchSuggestionsUi = searchSuggestions(query)
@@ -204,6 +206,7 @@ private val DefaultHomeRefreshTrigger: StateFlow<Int> = MutableStateFlow(0)
 private val DefaultSavedAlbums: StateFlow<List<AlbumUi>> = MutableStateFlow(emptyList())
 private val DefaultSavedArtists: StateFlow<List<ArtistUi>> = MutableStateFlow(emptyList())
 private val DefaultLibrarySongs: StateFlow<List<TrackUi>> = MutableStateFlow(emptyList())
+private val DefaultSpeedDialPinnedIds: StateFlow<Set<String>> = MutableStateFlow(emptySet())
 private val DefaultLibrarySyncing: StateFlow<Boolean> = MutableStateFlow(false)
 private val DefaultLibrarySyncError: StateFlow<String?> = MutableStateFlow(null)
 private val DefaultDownloadsState: StateFlow<DownloadsUiState> = MutableStateFlow(DownloadsUiState())
@@ -217,6 +220,7 @@ interface AuthController {
     fun requestSignIn()
     fun signOut()
     fun clearError()
+    fun selectChannel(pageId: String?) = Unit
 }
 
 /**

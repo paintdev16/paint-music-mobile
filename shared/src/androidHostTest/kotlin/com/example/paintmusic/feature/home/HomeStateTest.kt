@@ -2,6 +2,7 @@ package com.example.paintmusic.feature.home
 
 import com.example.paintmusic.core.bridge.CatalogGateway
 import com.example.paintmusic.core.bridge.FakeCatalogGateway
+import com.example.paintmusic.core.model.HomeFeedCompositionMode
 import com.example.paintmusic.core.model.HomeFeedUi
 import com.example.paintmusic.core.model.TrackUi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,7 +127,7 @@ class HomeStateTest {
                 return HomeFeedUi(tracks = tracks)
             }
         }
-        val state = HomeState("mood-all") {}
+        val state = HomeState("mood-all", initialMode = HomeFeedCompositionMode.PERSONALIZED) {}
         state.load(catalog) { error(it) }
         val original = state.preview()
         state.rotateRecommendations(catalog)
