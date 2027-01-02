@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -49,8 +49,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.paintmusic.core.model.AppUpdateStatusUi
 import com.example.paintmusic.core.model.AppUpdateUiState
 import com.example.paintmusic.core.model.formatByteSize
@@ -198,7 +201,7 @@ fun AppUpdateCard(
                         AppUpdateStatusUi.ERROR ->
                             state.errorMessage ?: "Intenta nuevamente en unos segundos."
                         AppUpdateStatusUi.CHECKING ->
-                            "Consultando GitHub Releases"
+                            "Buscando la versión más reciente…"
                         AppUpdateStatusUi.IDLE ->
                             "Versión instalada: ${displayVersion(state.currentVersion)}"
                     }
@@ -298,50 +301,36 @@ fun AppUpdateCard(
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            Button(
+                                onClick = {
+                                    if (status == AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION) {
+                                        onOpenPermissionSettings()
+                                    } else {
+                                        onDownloadOrInstall()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                             ) {
-                                Button(
-                                    onClick = {
-                                        if (status == AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION) {
-                                            onOpenPermissionSettings()
-                                        } else {
-                                            onDownloadOrInstall()
-                                        }
+                                Icon(
+                                    imageVector = if (status == AppUpdateStatusUi.READY_TO_INSTALL) {
+                                        PaintIcons.Check
+                                    } else {
+                                        PaintIcons.Download
                                     },
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (status == AppUpdateStatusUi.READY_TO_INSTALL) {
-                                            PaintIcons.Check
-                                        } else {
-                                            PaintIcons.Download
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = when (status) {
-                                            AppUpdateStatusUi.READY_TO_INSTALL -> "Instalar ahora"
-                                            AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION -> "Permitir instalación"
-                                            else -> "Descargar actualización"
-                                        },
-                                        maxLines = 1,
-                                    )
-                                }
-                                TextButton(onClick = onOpenReleasePage) {
-                                    Icon(
-                                        imageVector = PaintIcons.ExternalLink,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("GitHub")
-                                }
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = when (status) {
+                                        AppUpdateStatusUi.READY_TO_INSTALL -> "Instalar ahora"
+                                        AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION -> "Permitir instalación"
+                                        else -> "Descargar actualización"
+                                    },
+                                    maxLines = 1,
+                                )
                             }
                         }
                     }
@@ -439,7 +428,7 @@ fun AppUpdateDialog(
     onDismiss: () -> Unit,
     onDownloadOrInstall: () -> Unit,
     onOpenPermissionSettings: () -> Unit,
-    onOpenReleasePage: () -> Unit,
+    onOpenReleasePage: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val notes = remember(state.releaseNotes) { cleanReleaseNotes(state.releaseNotes) }
@@ -449,103 +438,152 @@ fun AppUpdateDialog(
         label = "dialog_update_progress",
     )
 
-    AlertDialog(
+    val titleText = when (state.status) {
+        AppUpdateStatusUi.READY_TO_INSTALL -> "Lista para instalar"
+        AppUpdateStatusUi.DOWNLOADING -> "Descargando"
+        AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION -> "Permiso necesario"
+        AppUpdateStatusUi.ERROR -> "No se pudo actualizar"
+        else -> "Nueva versión ${displayVersion(state.latestVersion)}"
+    }
+
+    val versionBadgeText = buildString {
+        append(displayVersion(state.currentVersion))
+        append("  →  ")
+        append(displayVersion(state.latestVersion))
+        if (state.assetSizeBytes > 0L) {
+            append("  ·  ")
+            append(formatByteSize(state.assetSizeBytes))
+        }
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Box(
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = colors.surfaceContainerHigh,
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.28f)),
+            tonalElevation = 6.dp,
+        ) {
+            Column(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Brush.linearGradient(listOf(colors.primary, colors.secondary))),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(
-                    imageVector = if (state.status == AppUpdateStatusUi.READY_TO_INSTALL) {
-                        PaintIcons.Check
-                    } else {
-                        PaintIcons.Download
-                    },
-                    contentDescription = null,
-                    tint = colors.onPrimary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-        },
-        title = {
-            Text(
-                text = when (state.status) {
-                    AppUpdateStatusUi.READY_TO_INSTALL -> "Lista para instalar"
-                    AppUpdateStatusUi.DOWNLOADING -> "Descargando actualización"
-                    else -> "Nueva versión ${displayVersion(state.latestVersion)}"
-                },
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(
-                    color = colors.surfaceContainerHigh,
-                    shape = RoundedCornerShape(14.dp),
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Brush.linearGradient(listOf(colors.primary, colors.secondary))),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${displayVersion(state.currentVersion)} → ${displayVersion(state.latestVersion)}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onSurface,
-                        )
-                        if (state.assetSizeBytes > 0L) {
-                            Text(
-                                text = formatByteSize(state.assetSizeBytes),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = if (state.status == AppUpdateStatusUi.READY_TO_INSTALL) {
+                            PaintIcons.Check
+                        } else {
+                            PaintIcons.Download
+                        },
+                        contentDescription = null,
+                        tint = colors.onPrimary,
+                        modifier = Modifier.size(26.dp),
+                    )
                 }
 
-                if (state.status == AppUpdateStatusUi.DOWNLOADING) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(16.dp))
+
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                Surface(
+                    color = colors.surfaceContainerHighest.copy(alpha = 0.85f),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = versionBadgeText,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                when (state.status) {
+                    AppUpdateStatusUi.DOWNLOADING -> {
+                        Spacer(Modifier.height(20.dp))
                         if (state.downloadProgress != null) {
                             LinearProgressIndicator(
                                 progress = { animatedProgress },
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape),
                             )
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 text = "${formatByteSize(state.downloadedBytes)} / ${formatByteSize(state.assetSizeBytes)} · ${((state.downloadProgress ?: 0f) * 100f).toInt()}%",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
                         } else {
                             LinearProgressIndicator(
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Preparando descarga…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
+
+                    AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION -> {
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Habilita la instalación de apps desconocidas para PaintMusic y vuelve aquí.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    AppUpdateStatusUi.ERROR -> {
+                        if (!state.errorMessage.isNullOrBlank()) {
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = state.errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.error,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+
+                    else -> Unit
                 }
 
-                if (state.status == AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION) {
-                    Text(
-                        text = "Android necesita permiso para instalar el APK descargado. Pulsa \"Permitir instalación\" y vuelve a la app.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-
-                if (state.status == AppUpdateStatusUi.ERROR && !state.errorMessage.isNullOrBlank()) {
-                    Text(
-                        text = state.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.error,
-                    )
-                }
-
-                if (notes.isNotEmpty()) {
+                if (notes.isNotEmpty() && state.status != AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION) {
+                    Spacer(Modifier.height(16.dp))
                     Surface(
                         color = colors.surfaceContainerLow,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                     ) {
                         Text(
                             text = notes,
@@ -553,42 +591,53 @@ fun AppUpdateDialog(
                             color = colors.onSurfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 180.dp)
+                                .heightIn(max = 160.dp)
                                 .verticalScroll(rememberScrollState())
-                                .padding(12.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                         )
                     }
                 }
-            }
-        },
-        confirmButton = {
-            if (state.status != AppUpdateStatusUi.DOWNLOADING) {
-                Button(
-                    onClick = {
-                        if (state.status == AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION) {
-                            onOpenPermissionSettings()
-                        } else {
-                            onDownloadOrInstall()
-                        }
-                    },
+
+                Spacer(Modifier.height(22.dp))
+
+                if (state.status != AppUpdateStatusUi.DOWNLOADING) {
+                    Button(
+                        onClick = {
+                            if (state.status == AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION) {
+                                onOpenPermissionSettings()
+                            } else {
+                                onDownloadOrInstall()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = when (state.status) {
+                                AppUpdateStatusUi.READY_TO_INSTALL -> "Instalar ahora"
+                                AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION -> "Permitir instalación"
+                                AppUpdateStatusUi.ERROR -> "Reintentar"
+                                else -> "Descargar"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
                 ) {
                     Text(
-                        when (state.status) {
-                            AppUpdateStatusUi.READY_TO_INSTALL -> "Instalar ahora"
-                            AppUpdateStatusUi.NEEDS_INSTALL_PERMISSION -> "Permitir instalación"
-                            else -> "Descargar"
-                        },
+                        text = if (state.status == AppUpdateStatusUi.DOWNLOADING) "Ocultar" else "Más tarde",
+                        color = colors.onSurfaceVariant,
                     )
                 }
             }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onOpenReleasePage) { Text("GitHub") }
-                TextButton(onClick = onDismiss) {
-                    Text(if (state.status == AppUpdateStatusUi.DOWNLOADING) "Ocultar" else "Más tarde")
-                }
-            }
-        },
-    )
+        }
+    }
 }

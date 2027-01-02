@@ -183,3 +183,28 @@ fun formatDownloadEta(seconds: Long?): String {
     val secs = seconds % 60L
     return if (mins > 0L) "${mins}m ${secs.toString().padStart(2, '0')}s" else "${secs}s"
 }
+
+/**
+ * Convierte errores técnicos de `paint-core::DownloadManager` en mensajes claros para el usuario,
+ * evitando pedir inicio de sesión ante rechazos `HTTP 403` temporales del servidor de medios.
+ */
+fun formatDownloadErrorMessage(raw: String, errorKind: String? = null): String {
+    val clean = raw.trim()
+    val kind = errorKind?.trim()?.lowercase()
+    return when {
+        clean.contains("espacio", true) || clean.contains("insufficient", true) || kind == "insufficient_storage" ->
+            "Espacio insuficiente en el dispositivo."
+        kind == "http_status" && clean.contains("403") ->
+            "YouTube rechazó temporalmente esta descarga (HTTP 403). Vuelve a intentarlo en unos segundos."
+        clean.contains("HTTP 403", true) ->
+            "YouTube rechazó temporalmente esta descarga (HTTP 403). Vuelve a intentarlo en unos segundos."
+        clean.contains("autorización", true) || clean.contains("auth", true) || kind == "auth_required" ->
+            "Inicia sesión o renueva tu cuenta para descargar esta pista."
+        clean.contains("tiempo de espera", true) || clean.contains("timeout", true) || kind == "timeout" ->
+            "Tiempo de espera agotado. Reintenta cuando tengas mejor conexión."
+        clean.contains("formato", true) || kind == "unsupported_format" ->
+            "Formato de audio no compatible."
+        clean.isBlank() -> "No se pudo completar la descarga."
+        else -> clean
+    }
+}

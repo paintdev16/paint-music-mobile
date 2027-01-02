@@ -68,4 +68,27 @@ class DownloadModelsTest {
         assertNull(DownloadItemUi("x", "Sin total", downloadedBytes = 100L, totalBytes = null).progressFraction)
         assertNull(DownloadItemUi("x", "Total cero", downloadedBytes = 100L, totalBytes = 0L).progressFraction)
     }
+
+    @Test
+    fun formatDownloadErrorMessageSeparatesHttp403FromLoginRequired() {
+        val media403 = formatDownloadErrorMessage(
+            raw = "el servidor respondió con estado HTTP 403",
+            errorKind = "http_status",
+        )
+        assertTrue(media403.contains("HTTP 403"))
+        assertFalse(media403.contains("Inicia sesión"))
+
+        val legacy403 = formatDownloadErrorMessage(
+            raw = "se requiere autorización para descargar esta fuente: HTTP 403",
+            errorKind = "auth_required",
+        )
+        assertTrue(legacy403.contains("HTTP 403"))
+        assertFalse(legacy403.contains("Inicia sesión"))
+
+        val realAuth = formatDownloadErrorMessage(
+            raw = "se requiere autorización para descargar esta fuente: inicia sesión",
+            errorKind = "auth_required",
+        )
+        assertEquals("Inicia sesión o renueva tu cuenta para descargar esta pista.", realAuth)
+    }
 }

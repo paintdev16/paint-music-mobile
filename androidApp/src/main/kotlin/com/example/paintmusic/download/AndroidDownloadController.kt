@@ -16,6 +16,7 @@ import com.example.paintmusic.core.model.DownloadRecoveryPolicy
 import com.example.paintmusic.core.model.DownloadStatusUi
 import com.example.paintmusic.core.model.DownloadsUiState
 import com.example.paintmusic.core.model.TrackUi
+import com.example.paintmusic.core.model.formatDownloadErrorMessage
 import com.paintcore.DownloadEventModel
 import com.paintcore.DownloadItemModel
 import com.paintcore.DownloadStateModel
@@ -644,7 +645,7 @@ internal class AndroidDownloadController(
             automatic = automatic,
             contentType = contentType,
             errorKind = errorKind,
-            errorMessage = errorMessage?.let(::humanErrorMessage),
+            errorMessage = errorMessage?.let { humanErrorMessage(it, errorKind) },
             track = track,
         )
     }
@@ -657,20 +658,8 @@ internal class AndroidDownloadController(
         else -> "transfer"
     }
 
-    private fun humanErrorMessage(raw: String): String {
-        val clean = PaintCoreDiag.sanitize(raw)
-        return when {
-            clean.contains("espacio", true) || clean.contains("insufficient", true) ->
-                "Espacio insuficiente en el dispositivo."
-            clean.contains("autorización", true) || clean.contains("auth", true) ->
-                "Inicia sesión o renueva tu cuenta para descargar esta pista."
-            clean.contains("tiempo de espera", true) || clean.contains("timeout", true) ->
-                "Tiempo de espera agotado. Reintenta cuando tengas mejor conexión."
-            clean.contains("formato", true) -> "Formato de audio no compatible."
-            clean.isBlank() -> "No se pudo completar la descarga."
-            else -> clean
-        }
-    }
+    private fun humanErrorMessage(raw: String, errorKind: String? = null): String =
+        formatDownloadErrorMessage(PaintCoreDiag.sanitize(raw), errorKind)
 
     private fun registerNetworkCallback() {
         val cm = connectivityManager ?: return
